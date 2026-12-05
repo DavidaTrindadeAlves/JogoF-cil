@@ -1,0 +1,10 @@
+{
+  "name": "Bola na Rede",
+  "short_name": "Bola na Rede",
+  "description": "Organização prática de peladas",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07111f",
+  "theme_color": "#07111f",
+  "icons": []
+}
