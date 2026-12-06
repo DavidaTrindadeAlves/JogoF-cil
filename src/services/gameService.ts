@@ -3,7 +3,7 @@ import type { GameEvent, GameTeam, Participant, PickupGame, Profile } from "../t
 
 export type CreateGameInput = Pick<
   PickupGame,
-  "name" | "starts_at" | "location" | "description" | "max_players" | "players_per_team" | "visibility" | "join_policy"
+  "name" | "starts_at" | "location" | "description" | "max_players" | "players_per_team" | "visibility" | "join_policy" | "group_id"
 >;
 
 export type ParticipantWithProfile = Participant & { profile: Profile | null };
@@ -90,6 +90,11 @@ export const gameService = {
 
   async cancelGame(id: string) {
     const { error } = await requireSupabase().from("pickup_games").update({ status: "canceled" }).eq("id", id);
+    if (error) throw error;
+  },
+
+  async setDailySignupOpen(id: string, isOpen: boolean) {
+    const { error } = await requireSupabase().from("pickup_games").update({ daily_signup_open: isOpen }).eq("id", id);
     if (error) throw error;
   },
 
