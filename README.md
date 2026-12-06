@@ -1,4 +1,4 @@
-# Bola na Rede
+# JogoFacil
 
 Aplicação web mobile-first em React, TypeScript e Vite. Autenticação e persistência de produto usam Supabase; o frontend não cria usuários, partidas ou estatísticas de demonstração.
 

@@ -8,6 +8,7 @@ import { useAuth } from "../auth/AuthContext";
 import { authService } from "../services/authService";
 import { gameService, type CreateGameInput, type MyGame, type ParticipantWithProfile } from "../services/gameService";
 import type { GameEvent, GameTeam, Participant, PickupGame, Profile } from "../types/database";
+import { ThemeToggle } from "../theme/ThemeContext";
 
 const navigation = [
   { to: "/app", label: "Início", icon: Shield, end: true },
@@ -46,7 +47,7 @@ function friendlyError(error: unknown) {
 function PageHeader({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
   return (
     <div className="page-heading platform-heading">
-      <div><p className="eyebrow">BOLA NA REDE</p><h1>{title}</h1>{description && <p className="heading-description">{description}</p>}</div>
+      <div><p className="eyebrow">JOGOFACIL</p><h1>{title}</h1>{description && <p className="heading-description">{description}</p>}</div>
       {action}
     </div>
   );
@@ -89,7 +90,10 @@ function GameCard({
 export function PublicShell({ children }: { children: ReactNode }) {
   return (
     <div className="public-shell">
-      <header className="public-header"><Link className="auth-brand" to="/"><div className="brand-mark"><span /></div><strong>Bola na Rede</strong></Link><Link className="secondary-button" to="/login">Entrar</Link></header>
+      <header className="public-header">
+        <Link className="auth-brand" to="/"><div className="brand-mark"><span /></div><strong>JogoFacil</strong></Link>
+        <div className="public-header-actions"><ThemeToggle /><Link className="secondary-button" to="/login">Entrar</Link></div>
+      </header>
       <main className="public-content">{children}</main>
     </div>
   );
@@ -105,7 +109,7 @@ export function PlatformLayout() {
   return (
     <div className="app-shell platform-shell">
       <aside className="sidebar">
-        <Link className="brand" to="/app"><div className="brand-mark"><span /></div><strong>Bola na Rede</strong></Link>
+        <Link className="brand" to="/app"><div className="brand-mark"><span /></div><strong>JogoFacil</strong></Link>
         <nav>
           {navigation.map((item) => {
             const Icon = item.icon;
@@ -115,8 +119,8 @@ export function PlatformLayout() {
       </aside>
       <main>
         <header className="topbar">
-          <Link className="mobile-brand" to="/app"><div className="brand-mark"><span /></div><strong>Bola na Rede</strong></Link>
-          <Link className="profile-button profile-link" to="/app/profile" aria-label="Abrir perfil">{initials(userName)}</Link>
+          <Link className="mobile-brand" to="/app"><div className="brand-mark"><span /></div><strong>JogoFacil</strong></Link>
+          <div className="topbar-actions"><ThemeToggle /><Link className="profile-button profile-link" to="/app/profile" aria-label="Abrir perfil">{initials(userName)}</Link></div>
         </header>
         <div className="content platform-content">
           <Routes>
@@ -654,7 +658,10 @@ export function InvitePage() {
   return (
     <main className="invite-page">
       <section className="invite-panel">
-        <Link className="auth-brand" to="/"><div className="brand-mark"><span /></div><strong>Bola na Rede</strong></Link>
+        <div className="invite-panel-top">
+          <Link className="auth-brand" to="/"><div className="brand-mark"><span /></div><strong>JogoFacil</strong></Link>
+          <ThemeToggle />
+        </div>
         {error ? <div className="inline-error" role="alert">{error}</div> : game ? (
           <>
             <StatusBadge>Convite privado</StatusBadge>

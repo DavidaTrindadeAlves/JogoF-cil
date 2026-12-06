@@ -4,6 +4,7 @@ import { ArrowLeft, Check, CircleAlert } from "lucide-react";
 import { isSupabaseConfigured } from "../lib/supabase";
 import { getSafeReturnPath } from "../lib/returnTo";
 import { authService } from "../services/authService";
+import { ThemeToggle } from "../theme/ThemeContext";
 
 type AuthMode = "login" | "register" | "recovery";
 
@@ -65,10 +66,13 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
   return (
     <main className="auth-page">
       <section className="auth-panel">
-        <Link className="auth-brand" to="/explore" aria-label="Bola na Rede">
-          <div className="brand-mark"><span /></div>
-          <strong>Bola na Rede</strong>
-        </Link>
+        <div className="auth-panel-top">
+          <Link className="auth-brand" to="/explore" aria-label="JogoFacil">
+            <div className="brand-mark"><span /></div>
+            <strong>JogoFacil</strong>
+          </Link>
+          <ThemeToggle />
+        </div>
         <Link className="auth-back" to={mode === "recovery" ? "/login" : "/explore"}><ArrowLeft size={17} /> Voltar</Link>
         <div className="auth-heading">
           <p className="eyebrow">FUTEBOL ENTRE AMIGOS</p>
@@ -124,7 +128,10 @@ export function PasswordUpdatePage() {
   return (
     <main className="auth-page">
       <section className="auth-panel">
-        <Link className="auth-brand" to="/login"><div className="brand-mark"><span /></div><strong>Bola na Rede</strong></Link>
+        <div className="auth-panel-top">
+          <Link className="auth-brand" to="/login"><div className="brand-mark"><span /></div><strong>JogoFacil</strong></Link>
+          <ThemeToggle />
+        </div>
         <div className="auth-heading"><h1>Nova senha</h1><p>Escolha uma senha segura para sua conta.</p></div>
         <BackendNotice />
         {success ? (

@@ -1,6 +1,6 @@
 {
-  "name": "Bola na Rede",
-  "short_name": "Bola na Rede",
+  "name": "JogoFacil",
+  "short_name": "JogoFacil",
   "description": "Organização prática de peladas",
   "start_url": "/",
   "display": "standalone",

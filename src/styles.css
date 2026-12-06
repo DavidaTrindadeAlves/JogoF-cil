@@ -405,3 +405,228 @@ button { cursor: pointer; }
   .platform-shell .bottom-nav a.active { color: var(--blue); font-weight: 800; }
   .platform-content { padding-bottom: 100px; }
 }
+
+.auth-panel-top, .invite-panel-top, .public-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.invite-panel-top { margin-bottom: 12px; }
+.invite-panel .auth-brand { margin-bottom: 0; }
+.theme-toggle { flex: 0 0 auto; }
+.topbar-actions { margin-left: auto; }
+
+:root[data-theme="dark"] {
+  color: #e6edf7;
+  background: #0c1420;
+  color-scheme: dark;
+  --line: #2a3749;
+  --page-bg: #0c1420;
+  --surface: #151f2d;
+  --surface-raised: #1b2838;
+  --text-primary: #e6edf7;
+  --text-secondary: #a4b0c1;
+}
+
+:root[data-theme="dark"] body,
+:root[data-theme="dark"] .app-shell,
+:root[data-theme="dark"] .platform-shell,
+:root[data-theme="dark"] .public-shell {
+  background: var(--page-bg);
+  color: var(--text-primary);
+}
+
+:root[data-theme="dark"] .topbar,
+:root[data-theme="dark"] .bottom-nav,
+:root[data-theme="dark"] .game-card,
+:root[data-theme="dark"] .quick-grid button,
+:root[data-theme="dark"] .quick-grid a,
+:root[data-theme="dark"] .player-row,
+:root[data-theme="dark"] .score-team,
+:root[data-theme="dark"] .platform-form,
+:root[data-theme="dark"] .event-form,
+:root[data-theme="dark"] .stat-card,
+:root[data-theme="dark"] .modal,
+:root[data-theme="dark"] .search-box,
+:root[data-theme="dark"] .history-card,
+:root[data-theme="dark"] .category-list label,
+:root[data-theme="dark"] .public-header,
+:root[data-theme="dark"] .auth-panel,
+:root[data-theme="dark"] .invite-panel,
+:root[data-theme="dark"] .loading-card,
+:root[data-theme="dark"] .segmented,
+:root[data-theme="dark"] .icon-button,
+:root[data-theme="dark"] .round-button {
+  background-color: var(--surface);
+  border-color: var(--line);
+  color: var(--text-primary);
+}
+
+:root[data-theme="dark"] .auth-page,
+:root[data-theme="dark"] .invite-page {
+  background: radial-gradient(circle at 85% 5%, #172841 0, transparent 31%), var(--page-bg);
+}
+
+:root[data-theme="dark"] .sidebar,
+:root[data-theme="dark"] .platform-shell .sidebar {
+  background: #080e17;
+}
+
+:root[data-theme="dark"] .mobile-brand,
+:root[data-theme="dark"] .auth-brand,
+:root[data-theme="dark"] .page-heading h1,
+:root[data-theme="dark"] .section-heading h2,
+:root[data-theme="dark"] .subpage-header h1,
+:root[data-theme="dark"] .game-card,
+:root[data-theme="dark"] .game-card h2,
+:root[data-theme="dark"] .player-info strong,
+:root[data-theme="dark"] .score-team strong,
+:root[data-theme="dark"] .timeline strong,
+:root[data-theme="dark"] .stat-card,
+:root[data-theme="dark"] .history-card,
+:root[data-theme="dark"] .history-card strong,
+:root[data-theme="dark"] .modal-header h2,
+:root[data-theme="dark"] .auth-heading h1,
+:root[data-theme="dark"] .invite-panel h1,
+:root[data-theme="dark"] .empty-state h2,
+:root[data-theme="dark"] .team-row {
+  color: var(--text-primary);
+}
+
+:root[data-theme="dark"] .heading-description,
+:root[data-theme="dark"] .game-card-line,
+:root[data-theme="dark"] .game-card-bottom,
+:root[data-theme="dark"] .game-card-status,
+:root[data-theme="dark"] .player-info span,
+:root[data-theme="dark"] .muted-text,
+:root[data-theme="dark"] .timeline p,
+:root[data-theme="dark"] .timeline time,
+:root[data-theme="dark"] .stat-card span,
+:root[data-theme="dark"] .history-card span,
+:root[data-theme="dark"] .auth-heading > p:last-child,
+:root[data-theme="dark"] .auth-back,
+:root[data-theme="dark"] .auth-links,
+:root[data-theme="dark"] .invite-panel > p,
+:root[data-theme="dark"] .empty-state p,
+:root[data-theme="dark"] .teams-summary,
+:root[data-theme="dark"] .assignment-row,
+:root[data-theme="dark"] .player-list .player-info span {
+  color: var(--text-secondary);
+}
+
+:root[data-theme="dark"] .profile-link,
+:root[data-theme="dark"] .profile-avatar {
+  background: #223b5d;
+  color: #a9c7ff;
+}
+
+:root[data-theme="dark"] .brand-mark {
+  background: #1e2d43;
+}
+
+:root[data-theme="dark"] .search-box,
+:root[data-theme="dark"] .platform-form input,
+:root[data-theme="dark"] .platform-form select,
+:root[data-theme="dark"] .platform-form textarea,
+:root[data-theme="dark"] .event-form input,
+:root[data-theme="dark"] .event-form select,
+:root[data-theme="dark"] .inline-form input:not([type="color"]),
+:root[data-theme="dark"] .assignment-row select,
+:root[data-theme="dark"] .modal input,
+:root[data-theme="dark"] .modal select,
+:root[data-theme="dark"] .modal textarea,
+:root[data-theme="dark"] .auth-form input {
+  background-color: #101926;
+  border-color: #344256;
+  color: var(--text-primary);
+}
+
+:root[data-theme="dark"] .search-box input {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+:root[data-theme="dark"] input::placeholder,
+:root[data-theme="dark"] textarea::placeholder {
+  color: #7f8da1;
+}
+
+:root[data-theme="dark"] .back-button,
+:root[data-theme="dark"] .modal-header button {
+  background: #263448;
+  color: #c4cfde;
+}
+
+:root[data-theme="dark"] .secondary-button {
+  background: #1a2636;
+  border-color: #36445a;
+  color: #d3deec;
+}
+
+:root[data-theme="dark"] .filter-tabs button {
+  background: #151f2d;
+  border-color: #344256;
+  color: #aab6c7;
+}
+
+:root[data-theme="dark"] .filter-tabs button.active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+}
+
+:root[data-theme="dark"] .empty-state {
+  background: rgba(21, 31, 45, .72);
+  border-color: #344256;
+}
+
+:root[data-theme="dark"] .timeline-dot {
+  border-color: var(--surface);
+}
+
+:root[data-theme="dark"] .segmented button.active {
+  background: #29394e;
+  color: #a9c7ff;
+}
+
+:root[data-theme="dark"] .backend-notice {
+  background: #302718;
+  border-color: #65502b;
+  color: #f0d49c;
+}
+
+:root[data-theme="dark"] .inline-error {
+  background: #321f22;
+  border-color: #68383c;
+  color: #ffb6b0;
+}
+
+:root[data-theme="dark"] .presence-toggle {
+  background: #3a3020;
+  color: #f1c778;
+}
+
+:root[data-theme="dark"] .presence-toggle.confirmado {
+  background: #173a32;
+  color: #78d6b1;
+}
+
+:root[data-theme="dark"] .presence-toggle.nao_vai,
+:root[data-theme="dark"] .danger-button {
+  background: #3a2225;
+  border-color: #67383b;
+  color: #ffaaa5;
+}
+
+:root[data-theme="dark"] .payment-status {
+  background: #3a2225;
+  border-color: #67383b;
+  color: #ffaaa5;
+}
+
+:root[data-theme="dark"] .payment-status.paid {
+  background: #173a32;
+  border-color: #285d4f;
+  color: #78d6b1;
+}

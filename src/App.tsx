@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { getSafeReturnPath } from "./lib/returnTo";
+import { ThemeProvider } from "./theme/ThemeContext";
 
 const AuthPage = lazy(() => import("./pages/AuthPages").then((module) => ({ default: module.AuthPage })));
 const PasswordUpdatePage = lazy(() => import("./pages/AuthPages").then((module) => ({ default: module.PasswordUpdatePage })));
@@ -36,22 +37,24 @@ function AuthRoute({ mode }: { mode: "login" | "register" | "recovery" }) {
 export default function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <Suspense fallback={<div className="full-state">Carregando...</div>}>
-          <Routes>
-            <Route path="/" element={<Navigate to="/app" replace />} />
-            <Route path="/login" element={<AuthRoute mode="login" />} />
-            <Route path="/register" element={<AuthRoute mode="register" />} />
-            <Route path="/forgot-password" element={<AuthRoute mode="recovery" />} />
-            <Route path="/reset-password" element={<PasswordUpdatePage />} />
-            <Route path="/explore" element={<PublicShell><PublicExplorePage /></PublicShell>} />
-            <Route path="/games/:gameId" element={<PublicShell><GameDetailPage /></PublicShell>} />
-            <Route path="/invite/:inviteCode" element={<InvitePage />} />
-            <Route path="/app/*" element={<ProtectedApp />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Suspense>
-      </AuthProvider>
+      <ThemeProvider>
+        <AuthProvider>
+          <Suspense fallback={<div className="full-state">Carregando...</div>}>
+            <Routes>
+              <Route path="/" element={<Navigate to="/app" replace />} />
+              <Route path="/login" element={<AuthRoute mode="login" />} />
+              <Route path="/register" element={<AuthRoute mode="register" />} />
+              <Route path="/forgot-password" element={<AuthRoute mode="recovery" />} />
+              <Route path="/reset-password" element={<PasswordUpdatePage />} />
+              <Route path="/explore" element={<PublicShell><PublicExplorePage /></PublicShell>} />
+              <Route path="/games/:gameId" element={<PublicShell><GameDetailPage /></PublicShell>} />
+              <Route path="/invite/:inviteCode" element={<InvitePage />} />
+              <Route path="/app/*" element={<ProtectedApp />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+        </AuthProvider>
+      </ThemeProvider>
     </BrowserRouter>
   );
 }
