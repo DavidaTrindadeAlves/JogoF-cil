@@ -8,7 +8,11 @@ import { groupService, type GroupMemberWithProfile } from "../services/groupServ
 import type { GameGroup, GroupMember, GroupPlayerRating, PickupGame, Profile } from "../types/database";
 
 function messageFrom(error: unknown) {
-  return error instanceof Error ? error.message : "Não foi possível carregar as informações do grupo.";
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string") {
+    return error.message;
+  }
+  return "Não foi possível carregar as informações do grupo.";
 }
 
 function GroupCard({ group, status }: { group: GameGroup; status?: string }) {
