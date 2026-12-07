@@ -1,6 +1,6 @@
 import { requireSupabase } from "../lib/supabase";
 import type {
-  GameGroup, GroupGameRating, GroupMember, GroupPlayerRating, PickupGame, Profile,
+  GameGroup, GroupGameRating, GroupMember, GroupMemberType, GroupPlayerRating, PickupGame, Profile,
 } from "../types/database";
 
 export type GroupMemberWithProfile = GroupMember & { profile: Profile | null };
@@ -84,11 +84,35 @@ export const groupService = {
     if (error) throw error;
   },
 
+  async updateMemberType(groupId: string, userId: string, memberType: GroupMemberType) {
+    const { error } = await requireSupabase().rpc("set_group_member_type", {
+      target_group_id: groupId,
+      target_user_id: userId,
+      next_member_type: memberType,
+    });
+    if (error) throw error;
+  },
+
+  async setAdmin(groupId: string, userId: string, makeAdmin: boolean) {
+    const { error } = await requireSupabase().rpc("set_group_admin", {
+      target_group_id: groupId,
+      target_user_id: userId,
+      make_admin: makeAdmin,
+    });
+    if (error) throw error;
+  },
+
+  async leaveGroup(groupId: string) {
+    const { error } = await requireSupabase().rpc("leave_group", { target_group_id: groupId });
+    if (error) throw error;
+  },
+
   async listGroupGames(groupId: string): Promise<PickupGame[]> {
     const { data, error } = await requireSupabase()
       .from("pickup_games")
       .select("*")
       .eq("group_id", groupId)
+      .neq("status", "canceled")
       .order("starts_at", { ascending: false });
     if (error) throw error;
     return data;

@@ -1,5 +1,5 @@
 import { requireSupabase } from "../lib/supabase";
-import type { GameEvent, GameTeam, Participant, PickupGame, Profile } from "../types/database";
+import type { GameEvent, GameFixture, GameTeam, Participant, PickupGame, Profile } from "../types/database";
 
 export type CreateGameInput = Pick<
   PickupGame,
@@ -26,7 +26,7 @@ export const gameService = {
   async listMyGames(userId: string): Promise<MyGame[]> {
     const client = requireSupabase();
     const [{ data: organized, error: organizedError }, { data: participation, error: participationError }] = await Promise.all([
-      client.from("pickup_games").select("*").eq("organizer_id", userId),
+      client.from("pickup_games").select("*").eq("organizer_id", userId).neq("status", "canceled"),
       client.from("participants").select("game_id,status").eq("user_id", userId).neq("status", "cancelled"),
     ]);
     if (organizedError) throw organizedError;
@@ -36,7 +36,7 @@ export const gameService = {
     const participationRows = participation ?? [];
     const ids = [...new Set([...organizedGames.map((game) => game.id), ...participationRows.map((entry) => entry.game_id)])];
     if (ids.length === 0) return [];
-    const { data, error } = await client.from("pickup_games").select("*").in("id", ids).order("starts_at");
+    const { data, error } = await client.from("pickup_games").select("*").in("id", ids).neq("status", "canceled").order("starts_at");
     if (error) throw error;
     const organizedIds = new Set(organizedGames.map((game) => game.id));
     const statusByGame = new Map(participationRows.map((entry) => [entry.game_id, entry.status]));
@@ -48,7 +48,7 @@ export const gameService = {
   },
 
   async getGame(id: string): Promise<PickupGame> {
-    const { data, error } = await requireSupabase().from("pickup_games").select("*").eq("id", id).single();
+    const { data, error } = await requireSupabase().from("pickup_games").select("*").eq("id", id).neq("status", "canceled").single();
     if (error) throw error;
     return data;
   },
@@ -163,6 +163,42 @@ export const gameService = {
     if (error) throw error;
   },
 
+  async listFixtures(gameId: string): Promise<GameFixture[]> {
+    const { data, error } = await requireSupabase()
+      .from("game_fixtures")
+      .select("*")
+      .eq("game_id", gameId)
+      .order("created_at");
+    if (error) throw error;
+    return data;
+  },
+
+  async createFixture(gameId: string, homeTeamId: string, awayTeamId: string): Promise<GameFixture> {
+    const { data, error } = await requireSupabase()
+      .from("game_fixtures")
+      .insert({ game_id: gameId, home_team_id: homeTeamId, away_team_id: awayTeamId })
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
+  },
+
+  async updateFixtureGoalkeepers(fixtureId: string, homeGoalkeeperId: string | null, awayGoalkeeperId: string | null) {
+    const { error } = await requireSupabase()
+      .from("game_fixtures")
+      .update({ home_goalkeeper_id: homeGoalkeeperId, away_goalkeeper_id: awayGoalkeeperId })
+      .eq("id", fixtureId);
+    if (error) throw error;
+  },
+
+  async updateFixtureStatus(fixtureId: string, status: GameFixture["status"]) {
+    const { error } = await requireSupabase()
+      .from("game_fixtures")
+      .update({ status })
+      .eq("id", fixtureId);
+    if (error) throw error;
+  },
+
   async listEvents(gameId: string): Promise<GameEvent[]> {
     const { data, error } = await requireSupabase().from("game_events").select("*").eq("game_id", gameId).order("created_at");
     if (error) throw error;
@@ -174,6 +210,7 @@ export const gameService = {
     const channel = client.channel(`pickup-game-${gameId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "game_events", filter: `game_id=eq.${gameId}` }, callback)
       .on("postgres_changes", { event: "*", schema: "public", table: "participants", filter: `game_id=eq.${gameId}` }, callback)
+      .on("postgres_changes", { event: "*", schema: "public", table: "game_fixtures", filter: `game_id=eq.${gameId}` }, callback)
       .on("postgres_changes", { event: "*", schema: "public", table: "pickup_games", filter: `id=eq.${gameId}` }, callback)
       .subscribe();
     return () => { void client.removeChannel(channel); };

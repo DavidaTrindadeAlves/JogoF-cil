@@ -1,8 +1,19 @@
+export type PlayerPosition = "goalkeeper" | "defender" | "midfielder" | "forward";
+export type GroupMemberType = "monthly" | "daily";
+export type GroupCardTier = "Bronze" | "Prata" | "Ouro" | "Legends";
+export const playerPositionLabels: Record<PlayerPosition, string> = {
+  goalkeeper: "Goleiro",
+  defender: "Zagueiro",
+  midfielder: "Meio-campista",
+  forward: "Atacante",
+};
+
 export type Profile = {
   id: string;
   name: string;
   nickname: string | null;
   avatar_url: string | null;
+  position: PlayerPosition | null;
   created_at: string;
   updated_at: string;
 };
@@ -22,6 +33,8 @@ export type GroupMember = {
   group_id: string;
   user_id: string;
   role: "owner" | "member";
+  is_admin: boolean;
+  member_type: GroupMemberType | null;
   status: "pending" | "active" | "rejected" | "left";
   payment_status: "paid" | "pending";
   paid_through: string | null;
@@ -66,6 +79,19 @@ export type GameTeam = {
   created_at: string;
 };
 
+export type GameFixture = {
+  id: string;
+  game_id: string;
+  home_team_id: string;
+  away_team_id: string;
+  home_goalkeeper_id: string | null;
+  away_goalkeeper_id: string | null;
+  status: "scheduled" | "live" | "finished";
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+};
+
 export type TeamPlayer = {
   team_id: string;
   participant_id: string;
@@ -75,6 +101,7 @@ export type TeamPlayer = {
 export type GameEvent = {
   id: string;
   game_id: string;
+  fixture_id: string | null;
   team_id: string | null;
   event_type: "goal" | "own_goal" | "great_save" | "penalty_saved" | "yellow_card" | "red_card" | "match_started" | "match_ended";
   player_id: string | null;
@@ -94,7 +121,14 @@ export type GroupGameRating = {
   rating: number;
 };
 
-export type GroupPlayerRating = Omit<GroupGameRating, "game_id">;
+export type GroupPlayerRating = Omit<GroupGameRating, "game_id" | "average_stars"> & { average_stars: number | null };
+
+export function getGroupCardTier(rating: number): GroupCardTier {
+  if (rating >= 90) return "Legends";
+  if (rating >= 75) return "Ouro";
+  if (rating >= 60) return "Prata";
+  return "Bronze";
+}
 
 export type GamePlayerRating = {
   group_id: string;
@@ -122,6 +156,7 @@ export type Database = {
       pickup_games: Table<PickupGame, Omit<PickupGame, "id" | "created_at" | "updated_at" | "invite_token" | "status" | "daily_signup_open"> & Partial<Pick<PickupGame, "id" | "created_at" | "updated_at" | "invite_token" | "status" | "daily_signup_open">>>;
       participants: Table<Participant, Omit<Participant, "id" | "created_at" | "updated_at" | "attendance_type"> & Partial<Pick<Participant, "id" | "created_at" | "updated_at" | "attendance_type">>>;
       game_teams: Table<GameTeam, Omit<GameTeam, "id" | "created_at"> & Partial<Pick<GameTeam, "id" | "created_at">>>;
+      game_fixtures: Table<GameFixture, Omit<GameFixture, "id" | "created_at" | "status" | "started_at" | "finished_at" | "home_goalkeeper_id" | "away_goalkeeper_id"> & Partial<Pick<GameFixture, "id" | "created_at" | "status" | "started_at" | "finished_at" | "home_goalkeeper_id" | "away_goalkeeper_id">>>;
       team_players: Table<TeamPlayer, Omit<TeamPlayer, "created_at"> & Partial<Pick<TeamPlayer, "created_at">>>;
       game_events: Table<GameEvent, Omit<GameEvent, "id" | "created_at"> & Partial<Pick<GameEvent, "id" | "created_at">>>;
       game_player_ratings: Table<GamePlayerRating, Omit<GamePlayerRating, "created_at" | "updated_at"> & Partial<Pick<GamePlayerRating, "created_at" | "updated_at">>>;
@@ -164,6 +199,18 @@ export type Database = {
       };
       update_group_member_payment: {
         Args: { target_group_id: string; target_user_id: string; next_payment_status: GroupMember["payment_status"]; next_paid_through?: string | null };
+        Returns: undefined;
+      };
+      set_group_member_type: {
+        Args: { target_group_id: string; target_user_id: string; next_member_type: GroupMemberType };
+        Returns: undefined;
+      };
+      set_group_admin: {
+        Args: { target_group_id: string; target_user_id: string; make_admin: boolean };
+        Returns: undefined;
+      };
+      leave_group: {
+        Args: { target_group_id: string };
         Returns: undefined;
       };
       join_pickup_game: {

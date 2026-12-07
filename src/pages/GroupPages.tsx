@@ -5,7 +5,7 @@ import { useAuth } from "../auth/AuthContext";
 import { authService } from "../services/authService";
 import { gameService } from "../services/gameService";
 import { groupService, type GroupMemberWithProfile } from "../services/groupService";
-import type { GameGroup, GroupMember, GroupPlayerRating, PickupGame, Profile } from "../types/database";
+import { getGroupCardTier, playerPositionLabels, type GameGroup, type GroupMember, type GroupMemberType, type GroupPlayerRating, type PickupGame, type Profile } from "../types/database";
 
 function messageFrom(error: unknown) {
   if (error instanceof Error) return error.message;
@@ -98,6 +98,7 @@ export function GroupDetailPage() {
   const { groupId = "" } = useParams();
   const [searchParams] = useSearchParams();
   const { session } = useAuth();
+  const navigate = useNavigate();
   const [group, setGroup] = useState<GameGroup | null>(null);
   const [members, setMembers] = useState<GroupMemberWithProfile[]>([]);
   const [games, setGames] = useState<PickupGame[]>([]);
@@ -110,8 +111,8 @@ export function GroupDetailPage() {
   const [inviteCopied, setInviteCopied] = useState(false);
   const [paidThroughByMember, setPaidThroughByMember] = useState<Record<string, string>>({});
   const inviteCode = searchParams.get("invite") || undefined;
-  const isOwner = Boolean(group && session && group.owner_id === session.user.id);
   const ownMembership = members.find((member) => member.user_id === session?.user.id);
+  const isGroupAdmin = Boolean(ownMembership?.is_admin);
   const isActiveMember = ownMembership?.status === "active";
   const activeMembers = members.filter((member) => member.status === "active");
   const pendingMembers = members.filter((member) => member.status === "pending");
@@ -185,6 +186,48 @@ export function GroupDetailPage() {
     }
   }
 
+  async function changeMemberType(userId: string, memberType: GroupMemberType) {
+    if (!group) return;
+    setBusy(true);
+    setError("");
+    try {
+      await groupService.updateMemberType(group.id, userId, memberType);
+      await refresh();
+    } catch (cause) {
+      setError(messageFrom(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeAdmin(userId: string, makeAdmin: boolean) {
+    if (!group) return;
+    setBusy(true);
+    setError("");
+    try {
+      await groupService.setAdmin(group.id, userId, makeAdmin);
+      await refresh();
+    } catch (cause) {
+      setError(messageFrom(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function leaveGroup() {
+    if (!group || !window.confirm(`Sair do grupo "${group.name}"?`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await groupService.leaveGroup(group.id);
+      navigate("/app/groups");
+    } catch (cause) {
+      setError(messageFrom(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function changeDues(member: GroupMemberWithProfile) {
     if (!group) return;
     const paid = member.payment_status !== "paid";
@@ -218,6 +261,7 @@ export function GroupDetailPage() {
   }
 
   const profileName = new Map(profiles.map((profile) => [profile.id, profile.name || profile.nickname || "Jogador"]));
+  const profilePosition = new Map(profiles.map((profile) => [profile.id, profile.position]));
 
   if (loading) return <div className="loading-card">Carregando grupo...</div>;
   if (!group) return <div className="platform-page"><div className="inline-error" role="alert">{error || "Grupo não encontrado."}</div><Link className="back-link" to="/app/groups">Voltar aos grupos</Link></div>;
@@ -231,22 +275,24 @@ export function GroupDetailPage() {
       <section className="group-summary">
         <p>{group.description || "Grupo para organizar mensalistas, peladas e vagas para convidados diaristas."}</p>
         <div className="group-summary-stats"><span><strong>{activeMembers.length}</strong> membros</span><span><strong>{games.length}</strong> peladas</span></div>
+        {isActiveMember && ownMembership && <span className="status-badge">{ownMembership.is_admin ? "Admin do grupo" : ownMembership.member_type === "monthly" ? "Mensalista" : ownMembership.member_type === "daily" ? "Diarista" : "Aguardando classificação"}</span>}
         <div className="group-actions">
-          {(isOwner || group.visibility === "public") && <>
+          {(isGroupAdmin || group.visibility === "public") && <>
             <button className="secondary-button" onClick={copyGroupInvite}><Copy size={16} />{inviteCopied ? "Link copiado" : "Copiar link do grupo"}</button>
             <a className="secondary-button" href={`https://wa.me/?text=${encodeURIComponent(`Convite para o grupo ${group.name}: ${groupInviteUrl}`)}`} target="_blank" rel="noreferrer">Enviar pelo WhatsApp</a>
           </>}
-          {isOwner && <Link className="primary-button" to={`/app/games/new?group=${group.id}`}><Plus size={17} /> Criar pelada do grupo</Link>}
-          {!isOwner && !isActiveMember && ownMembership?.status !== "pending" && <button className="primary-button" disabled={busy} onClick={requestAccess}>{busy ? "Enviando..." : group.visibility === "public" ? "Solicitar entrada" : "Entrar pelo convite"}</button>}
-          {!isOwner && ownMembership?.status === "pending" && <span className="membership-pending">Solicitação aguardando aprovação do dono.</span>}
+          {isGroupAdmin && <Link className="primary-button" to={`/app/games/new?group=${group.id}`}><Plus size={17} /> Criar pelada do grupo</Link>}
+          {!isActiveMember && ownMembership?.status !== "pending" && <button className="primary-button" disabled={busy} onClick={requestAccess}>{busy ? "Enviando..." : group.visibility === "public" ? "Solicitar entrada" : "Entrar pelo convite"}</button>}
+          {!isActiveMember && ownMembership?.status === "pending" && <span className="membership-pending">Solicitação aguardando aprovação do admin.</span>}
+          {isActiveMember && <button className="secondary-button" disabled={busy} onClick={leaveGroup}>Sair do grupo</button>}
         </div>
       </section>
 
-      {isOwner && pendingMembers.length > 0 && (
+      {isGroupAdmin && pendingMembers.length > 0 && (
         <section className="platform-section">
           <div className="section-heading"><h2>Solicitações de entrada <span>{pendingMembers.length}</span></h2></div>
           <div className="player-list">{pendingMembers.map((member) => (
-            <div className="player-row" key={member.user_id}>
+            <div className="player-row group-member-row" key={member.user_id}>
               <div className="player-info"><strong>{member.profile?.name || member.profile?.nickname || "Novo membro"}</strong><span>Solicitou acesso ao grupo</span></div>
               <div className="participant-actions"><button disabled={busy} aria-label="Aprovar entrada" onClick={() => reviewMember(member.user_id, true)}><Check size={16} /></button><button disabled={busy} aria-label="Recusar entrada" onClick={() => reviewMember(member.user_id, false)}>×</button></div>
             </div>
@@ -256,21 +302,35 @@ export function GroupDetailPage() {
 
       {isActiveMember && (
         <>
-          {isOwner && (
+          {isGroupAdmin && (
             <section className="platform-section">
-              <div className="section-heading"><h2>Mensalistas</h2><span className="muted-text">Marque o pagamento recebido</span></div>
-              <div className="player-list">{activeMembers.filter((member) => member.role !== "owner").map((member) => (
-                <div className="player-row" key={member.user_id}>
-                  <div className="player-info"><strong>{member.profile?.name || member.profile?.nickname || "Membro"}</strong><span>{member.payment_status === "paid" ? `Pago${member.paid_through ? ` até ${member.paid_through}` : ""}` : "Mensalidade pendente"}</span></div>
-                  {member.payment_status !== "paid" && <input className="dues-date-input" type="date" aria-label={`Pago até, ${member.profile?.name || "mensalista"}`} value={paidThroughByMember[member.user_id] || member.paid_through || ""} onChange={(event) => setPaidThroughByMember((current) => ({ ...current, [member.user_id]: event.target.value }))} />}
-                  <button className={`dues-button ${member.payment_status === "paid" ? "paid" : ""}`} disabled={busy} onClick={() => changeDues(member)}>{member.payment_status === "paid" ? "Marcar pendente" : "Marcar pago"}</button>
+              <div className="section-heading"><h2>Membros e administração</h2><span className="muted-text">Defina a categoria e os admins do grupo</span></div>
+              <div className="player-list">{activeMembers.map((member) => (
+                <div className="player-row group-member-row" key={member.user_id}>
+                  <div className="player-info">
+                    <strong>{member.profile?.name || member.profile?.nickname || "Membro"}{member.is_admin ? " · Admin" : ""}</strong>
+                    <span>{member.profile?.position ? `Posição: ${playerPositionLabels[member.profile.position]}` : "Posição não informada"}</span>
+                  </div>
+                  {member.role !== "owner" && <label className="member-type-control">Categoria
+                    <select aria-label={`Categoria de ${member.profile?.name || "membro"}`} value={member.member_type || ""} disabled={busy} onChange={(event) => {
+                      if (event.target.value) void changeMemberType(member.user_id, event.target.value as GroupMemberType);
+                    }}>
+                      <option value="">Escolher</option><option value="monthly">Mensalista</option><option value="daily">Diarista</option>
+                    </select>
+                  </label>}
+                  {member.member_type === "monthly" && member.role !== "owner" && <>
+                    {member.payment_status !== "paid" && <input className="dues-date-input" type="date" aria-label={`Pago até, ${member.profile?.name || "mensalista"}`} value={paidThroughByMember[member.user_id] || member.paid_through || ""} onChange={(event) => setPaidThroughByMember((current) => ({ ...current, [member.user_id]: event.target.value }))} />}
+                    <button className={`dues-button ${member.payment_status === "paid" ? "paid" : ""}`} disabled={busy} onClick={() => changeDues(member)}>{member.payment_status === "paid" ? "Marcar pendente" : "Marcar pago"}</button>
+                  </>}
+                  {member.user_id !== group.owner_id && <button className="text-button" disabled={busy} onClick={() => changeAdmin(member.user_id, !member.is_admin)}>{member.is_admin ? "Remover admin" : "Tornar admin"}</button>}
+                  {member.user_id === group.owner_id && member.user_id === session?.user.id && <button className="text-button" disabled={busy} onClick={() => changeAdmin(member.user_id, false)}>Sair de admin</button>}
                 </div>
               ))}</div>
             </section>
           )}
 
           <section className="platform-section">
-            <div className="section-heading"><h2>Peladas do grupo</h2>{isOwner && <Link to={`/app/games/new?group=${group.id}`}>Criar pelada</Link>}</div>
+            <div className="section-heading"><h2>Peladas do grupo</h2>{isGroupAdmin && <Link to={`/app/games/new?group=${group.id}`}>Criar pelada</Link>}</div>
             {games.length ? <div className="game-grid">{games.map((game) => (
               <Link className="game-card" key={game.id} to={`/app/games/${game.id}`}>
                 <div className="game-card-top"><span className="status-badge">{game.status === "live" ? "Em andamento" : game.status === "finished" ? "Finalizada" : "Agendada"}</span><CalendarDays size={18} /></div>
@@ -283,15 +343,16 @@ export function GroupDetailPage() {
           <section className="platform-section">
             <div className="section-heading"><h2>Cartinhas do grupo</h2><span className="muted-text">Rating médio de 1 a 99</span></div>
             {ratings.length ? <div className="rating-card-grid">{ratings.map((rating) => (
-              <div className="rating-card" key={rating.player_id}>
-                <span className="rating-card-label">JOGOFACIL · GRUPO</span><strong>{rating.rating}</strong>
+              <div className={`rating-card tier-card-${getGroupCardTier(rating.rating).toLowerCase()}`} key={rating.player_id}>
+                <span className={`rating-card-label tier-${getGroupCardTier(rating.rating).toLowerCase()}`}>{getGroupCardTier(rating.rating)} · GRUPO</span><strong>{rating.rating}</strong>
                 <span className="rating-card-name">{profileName.get(rating.player_id) || "Jogador"}</span>
+                <span className="rating-card-label">{profilePosition.get(rating.player_id) ? playerPositionLabels[profilePosition.get(rating.player_id)!] : "Posição não informada"}</span>
               </div>
             ))}</div> : <div className="empty-state"><div className="empty-state-icon"><Star size={21} /></div><h2>As cartinhas aparecem após as votações</h2><p>Ao terminar uma pelada, os participantes avaliam uns aos outros de 1 a 10 estrelas.</p></div>}
           </section>
         </>
       )}
-      {!isActiveMember && !isOwner && <div className="membership-note-light"><UsersRound size={18} /> Entre no grupo para ver os membros, peladas e ratings privados.</div>}
+      {!isActiveMember && <div className="membership-note-light"><UsersRound size={18} /> Entre no grupo para ver os membros, peladas e ratings privados.</div>}
     </div>
   );
 }

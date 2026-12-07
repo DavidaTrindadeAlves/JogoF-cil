@@ -8,7 +8,7 @@ import { useAuth } from "../auth/AuthContext";
 import { authService } from "../services/authService";
 import { gameService, type CreateGameInput, type MyGame, type ParticipantWithProfile } from "../services/gameService";
 import { groupService } from "../services/groupService";
-import type { GameEvent, GameGroup, GameTeam, GroupGameRating, Participant, PickupGame, Profile } from "../types/database";
+import { playerPositionLabels, type GameEvent, type GameFixture, type GameTeam, type GroupGameRating, type Participant, type PickupGame, type PlayerPosition, type Profile } from "../types/database";
 import { ThemeToggle } from "../theme/ThemeContext";
 import { GroupDetailPage, GroupsPage } from "./GroupPages";
 
@@ -334,6 +334,7 @@ function GameFormPage({ game, onSaved }: { game?: PickupGame; onSaved?: (updated
           <label>Máximo de jogadores<input required type="number" min="2" max="100" value={maxPlayers} onChange={(event) => setMaxPlayers(event.target.value)} /></label>
           <label>Jogadores por time<input required type="number" min="1" max="30" value={playersPerTeam} onChange={(event) => setPlayersPerTeam(event.target.value)} /></label>
         </div>
+        <p className="muted-text">Goleiros contam no limite total e nas vagas de cada time. Você pode escalá-los por confronto quando houver vários times.</p>
         <div className="form-grid">
           <label>Acesso<select value={visibility} onChange={(event) => setVisibility(event.target.value as PickupGame["visibility"])}><option value="public">Pública</option><option value="private">Privada — somente por convite</option></select></label>
           <label>Entrada<select value={joinPolicy} onChange={(event) => setJoinPolicy(event.target.value as PickupGame["join_policy"])}><option value="automatic">Confirmar automaticamente</option><option value="approval">Solicitar aprovação</option></select></label>
@@ -359,6 +360,7 @@ export function GameDetailPage() {
   const [myVotes, setMyVotes] = useState(new Map<string, number>());
   const [canViewGroupRatings, setCanViewGroupRatings] = useState(false);
   const [teams, setTeams] = useState<GameTeam[]>([]);
+  const [fixtures, setFixtures] = useState<GameFixture[]>([]);
   const [assignments, setAssignments] = useState<{ team_id: string; participant_id: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -373,6 +375,9 @@ export function GameDetailPage() {
   const [minute, setMinute] = useState("");
   const [teamName, setTeamName] = useState("");
   const [teamColor, setTeamColor] = useState("#2367df");
+  const [fixtureHomeTeamId, setFixtureHomeTeamId] = useState("");
+  const [fixtureAwayTeamId, setFixtureAwayTeamId] = useState("");
+  const [activeFixtureId, setActiveFixtureId] = useState("");
   const [inviteCopied, setInviteCopied] = useState(false);
   const [ratingBusy, setRatingBusy] = useState("");
   const [matchNow, setMatchNow] = useState(Date.now());
@@ -391,11 +396,12 @@ export function GameDetailPage() {
     try {
       const loadedGame = await gameService.getGame(gameId);
       setGame(loadedGame);
-      const [loadedParticipants, loadedEvents, loadedTeams, loadedAssignments, loadedPermissions] = await Promise.all([
+      const [loadedParticipants, loadedEvents, loadedTeams, loadedAssignments, loadedFixtures, loadedPermissions] = await Promise.all([
         session ? gameService.listParticipants(gameId) : Promise.resolve([]),
         gameService.listEvents(gameId),
         gameService.listTeams(gameId),
         session ? gameService.listTeamAssignments(gameId) : Promise.resolve([]),
+        gameService.listFixtures(gameId),
         session ? gameService.getPermissions(gameId) : Promise.resolve({ canManage: false, canRecordEvents: false }),
       ]);
       const [loadedGameRatings, loadedVotes, memberships] = loadedGame.status === "finished" && loadedGame.group_id && session
@@ -419,6 +425,10 @@ export function GameDetailPage() {
       setMyVotes(new Map(loadedVotes.map((vote) => [vote.player_id, vote.stars])));
       setCanViewGroupRatings(Boolean(loadedGame.group_id && memberships.some((member) => member.group_id === loadedGame.group_id && member.status === "active")));
       setTeams(loadedTeams);
+      setFixtures(loadedFixtures);
+      setActiveFixtureId((current) => loadedFixtures.some((fixture) => fixture.id === current && fixture.status === "live")
+        ? current
+        : loadedFixtures.find((fixture) => fixture.status === "live")?.id || "");
       setAssignments(loadedAssignments);
     } catch (cause) {
       setError(friendlyError(cause));
@@ -507,6 +517,55 @@ export function GameDetailPage() {
     }
   }
 
+  async function addFixture(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!game) return;
+    if (!fixtureHomeTeamId || !fixtureAwayTeamId || fixtureHomeTeamId === fixtureAwayTeamId) {
+      setError("Escolha dois times diferentes para o confronto.");
+      return;
+    }
+    setError("");
+    try {
+      await gameService.createFixture(game.id, fixtureHomeTeamId, fixtureAwayTeamId);
+      setSuccess("Confronto criado. Agora escolha os goleiros de cada lado.");
+      await refresh();
+    } catch (cause) {
+      setError(friendlyError(cause));
+    }
+  }
+
+  async function setFixtureGoalkeeper(fixture: GameFixture, side: "home" | "away", userId: string) {
+    try {
+      await gameService.updateFixtureGoalkeepers(
+        fixture.id,
+        side === "home" ? userId || null : fixture.home_goalkeeper_id,
+        side === "away" ? userId || null : fixture.away_goalkeeper_id,
+      );
+      await refresh();
+    } catch (cause) {
+      setError(friendlyError(cause));
+    }
+  }
+
+  async function updateFixtureStatus(fixture: GameFixture, status: GameFixture["status"]) {
+    setError("");
+    try {
+      await gameService.updateFixtureStatus(fixture.id, status);
+      await refresh();
+    } catch (cause) {
+      setError(friendlyError(cause));
+    }
+  }
+
+  function prepareGoalEvent(fixtureId: string | null, teamId: string) {
+    setActiveFixtureId(fixtureId || "");
+    setEventType("goal");
+    setEventPlayer("");
+    setAssistPlayer("");
+    setEventTeam(teamId);
+    document.getElementById("game-events")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   async function balanceTeams() {
     if (!game) return;
     setError("");
@@ -536,18 +595,23 @@ export function GameDetailPage() {
       const ratingByPlayer = new Map(historicalRatings.map((rating) => [rating.player_id, rating.rating]));
       const knownRatings = historicalRatings.map((rating) => rating.rating);
       const neutralRating = knownRatings.length ? knownRatings.reduce((sum, rating) => sum + rating, 0) / knownRatings.length : 50;
+      const positionRank: Record<PlayerPosition, number> = { goalkeeper: 0, defender: 1, midfielder: 2, forward: 3 };
       const players = [...activeParticipants].sort((a, b) =>
-        (ratingByPlayer.get(b.user_id) ?? neutralRating) - (ratingByPlayer.get(a.user_id) ?? neutralRating)
+        positionRank[a.profile?.position || "midfielder"] - positionRank[b.profile?.position || "midfielder"]
+        || (ratingByPlayer.get(b.user_id) ?? neutralRating) - (ratingByPlayer.get(a.user_id) ?? neutralRating)
         || a.user_id.localeCompare(b.user_id),
       );
-      const totals = new Map(balancingTeams.map((team) => [team.id, { count: 0, rating: 0 }]));
+      const totals = new Map(balancingTeams.map((team) => [team.id, { count: 0, rating: 0, positions: new Map<PlayerPosition, number>() }]));
       for (const player of players) {
+        const position = player.profile?.position || "midfielder";
         const availableTeams = balancingTeams
           .filter((team) => (totals.get(team.id)?.count || 0) < game.players_per_team)
           .sort((a, b) => {
             const first = totals.get(a.id)!;
             const second = totals.get(b.id)!;
-            return first.rating - second.rating || first.count - second.count;
+            return (first.positions.get(position) || 0) - (second.positions.get(position) || 0)
+              || first.rating - second.rating
+              || first.count - second.count;
           });
         const team = availableTeams[0];
         if (!team) break;
@@ -555,6 +619,7 @@ export function GameDetailPage() {
         const total = totals.get(team.id)!;
         total.count += 1;
         total.rating += ratingByPlayer.get(player.user_id) ?? neutralRating;
+        total.positions.set(position, (total.positions.get(position) || 0) + 1);
       }
       await refresh();
       setSuccess("Times distribuídos pelo rating anterior; você ainda pode ajustar manualmente.");
@@ -580,6 +645,7 @@ export function GameDetailPage() {
     try {
       await gameService.recordEvent({
         game_id: game.id,
+        fixture_id: null,
         team_id: null,
         event_type: eventType,
         player_id: null,
@@ -633,8 +699,12 @@ export function GameDetailPage() {
       if (needsPlayer && !eventPlayer) throw new Error("Selecione o jogador envolvido.");
       if (["goal", "own_goal"].includes(eventType) && !eventTeam) throw new Error("Selecione o time que marcou o gol.");
       const scoringEvent = ["goal", "own_goal"].includes(eventType);
+      if (fixtures.length > 0 && !activeFixtureId) {
+        throw new Error("Selecione um confronto que esteja em andamento.");
+      }
       await gameService.recordEvent({
         game_id: game.id,
+        fixture_id: activeFixtureId || null,
         team_id: scoringEvent ? eventTeam || null : null,
         event_type: eventType,
         player_id: needsPlayer ? eventPlayer : null,
@@ -675,6 +745,10 @@ export function GameDetailPage() {
     ? Math.max(0, Math.floor((matchNow - new Date(matchStartedAt).getTime()) / 1000))
     : 0;
   const elapsedLabel = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(elapsedSeconds % 60).padStart(2, "0")}`;
+  const activeFixture = fixtures.find((fixture) => fixture.id === activeFixtureId && fixture.status === "live");
+  const eventTeams = activeFixture
+    ? teams.filter((team) => team.id === activeFixture.home_team_id || team.id === activeFixture.away_team_id)
+    : teams;
 
   if (editing && canManage) return <GameFormPage game={game} onSaved={(updated) => { setGame(updated); setEditing(false); }} />;
 
@@ -708,7 +782,7 @@ export function GameDetailPage() {
 
       <section className="platform-section">
         <div className="section-heading"><h2>Placar</h2>{refreshing && <span className="muted-text">Atualizando...</span>}</div>
-        {teams.length ? <div className="scoreboard">{teams.map((team) => <div key={team.id} className="score-team"><span className="team-dot" style={{ backgroundColor: team.color }} /><strong>{team.name}</strong><b>{scoreByTeam.get(team.id) || 0}</b></div>)}</div> : <p className="muted-text">O organizador ainda não montou os times.</p>}
+        {teams.length ? <div className="scoreboard">{teams.map((team) => <div key={team.id} className="score-team"><span className="team-dot" style={{ backgroundColor: team.color }} /><strong>{team.name}</strong>{canRecordEvents && game.status === "live" && fixtures.length === 0 ? <button className="score-quick-add" type="button" onClick={() => prepareGoalEvent(null, team.id)} aria-label={`Registrar gol para ${team.name}`}>{scoreByTeam.get(team.id) || 0} +</button> : <b>{scoreByTeam.get(team.id) || 0}</b>}</div>)}</div> : <p className="muted-text">O organizador ainda não montou os times.</p>}
       </section>
 
       <section className="platform-section">
@@ -742,34 +816,98 @@ export function GameDetailPage() {
           })}</div>}
           {teams.length > 0 && <div className="team-roster-list">{activeParticipants.map((participant) => (
             <label className="team-roster-row" key={participant.id}>
-              <span>{participant.profile?.name || participant.profile?.nickname || "Jogador"}</span>
+              <span>{participant.profile?.name || participant.profile?.nickname || "Jogador"} · {playerPositionLabels[participant.profile?.position || "midfielder"]}</span>
               <span className="team-roster-select"><span>Time</span><select aria-label={`Time de ${participant.profile?.name || "jogador"}`} value={assignments.find((assignment) => assignment.participant_id === participant.id)?.team_id || ""} onChange={(event) => assignPlayer(participant.id, event.target.value)}>
                 <option value="">Sem time</option>{teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
               </select></span>
             </label>
           ))}</div>}
+          {teams.length >= 2 && (
+            <section className="fixtures-section">
+              <div className="section-heading"><div><h3>Confrontos e goleiros</h3><p className="heading-description">Cada confronto tem placar, cronômetro e goleiros próprios.</p></div></div>
+              {canManage && game.status !== "finished" && <form className="inline-form fixture-create-form" onSubmit={addFixture}>
+                <select required aria-label="Time da casa" value={fixtureHomeTeamId} onChange={(event) => setFixtureHomeTeamId(event.target.value)}>
+                  <option value="">Time da casa</option>{teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                </select>
+                <select required aria-label="Time visitante" value={fixtureAwayTeamId} onChange={(event) => setFixtureAwayTeamId(event.target.value)}>
+                  <option value="">Time visitante</option>{teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                </select>
+                <button className="primary-button" type="submit"><Plus size={17} />Adicionar confronto</button>
+              </form>}
+              {fixtures.length ? <div className="fixture-list">{fixtures.map((fixture) => {
+                const home = teams.find((team) => team.id === fixture.home_team_id);
+                const away = teams.find((team) => team.id === fixture.away_team_id);
+                const fixtureEvents = events.filter((event) => event.fixture_id === fixture.id && ["goal", "own_goal"].includes(event.event_type));
+                const anotherFixtureLive = fixtures.some((other) => other.id !== fixture.id && other.status === "live");
+                const homeScore = fixtureEvents.filter((event) => event.team_id === fixture.home_team_id).length;
+                const awayScore = fixtureEvents.filter((event) => event.team_id === fixture.away_team_id).length;
+                const fixtureElapsed = fixture.status === "live" && fixture.started_at
+                  ? Math.max(0, Math.floor((matchNow - new Date(fixture.started_at).getTime()) / 1000))
+                  : 0;
+                const fixtureClock = `${String(Math.floor(fixtureElapsed / 60)).padStart(2, "0")}:${String(fixtureElapsed % 60).padStart(2, "0")}`;
+                const keepers = activeParticipants.filter((participant) => participant.profile?.position === "goalkeeper");
+                return <div className={`fixture-card ${fixture.status === "live" ? "is-live" : ""}`} key={fixture.id}>
+                  <div className="fixture-scoreline">
+                    <button className="fixture-team-score" type="button" disabled={!canRecordEvents || fixture.status !== "live"} onClick={() => prepareGoalEvent(fixture.id, fixture.home_team_id)} aria-label={`Registrar gol para ${home?.name || "time da casa"}`}><span>{home?.name || "Time"}</span><strong>{homeScore}</strong></button>
+                    <span className="fixture-score-separator">–</span>
+                    <button className="fixture-team-score" type="button" disabled={!canRecordEvents || fixture.status !== "live"} onClick={() => prepareGoalEvent(fixture.id, fixture.away_team_id)} aria-label={`Registrar gol para ${away?.name || "time visitante"}`}><span>{away?.name || "Time"}</span><strong>{awayScore}</strong></button>
+                  </div>
+                  <span className="fixture-status">{fixture.status === "live" ? `AO VIVO · ${fixtureClock}` : fixture.status === "finished" ? "FINALIZADO" : "AGENDADO"}</span>
+                  <div className="fixture-keepers">
+                    <label>Goleiro · {home?.name || "Mandante"}<select disabled={!canManage || fixture.status !== "scheduled"} value={fixture.home_goalkeeper_id || ""} onChange={(event) => void setFixtureGoalkeeper(fixture, "home", event.target.value)}>
+                      <option value="">Sem goleiro definido</option>{keepers.map((player) => <option key={player.user_id} value={player.user_id}>{player.profile?.name || player.profile?.nickname || "Goleiro"}</option>)}
+                    </select></label>
+                    <label>Goleiro · {away?.name || "Visitante"}<select disabled={!canManage || fixture.status !== "scheduled"} value={fixture.away_goalkeeper_id || ""} onChange={(event) => void setFixtureGoalkeeper(fixture, "away", event.target.value)}>
+                      <option value="">Sem goleiro definido</option>{keepers.map((player) => <option key={player.user_id} value={player.user_id}>{player.profile?.name || player.profile?.nickname || "Goleiro"}</option>)}
+                    </select></label>
+                  </div>
+                  {canManage && fixture.status === "scheduled" && <button className="primary-button" disabled={game.status !== "live" || anotherFixtureLive} onClick={() => void updateFixtureStatus(fixture, "live")}>{anotherFixtureLive ? "Encerre o confronto atual primeiro" : "Iniciar confronto"}</button>}
+                  {canManage && fixture.status === "live" && <button className="danger-button" onClick={() => void updateFixtureStatus(fixture, "finished")}>Encerrar confronto</button>}
+                </div>;
+              })}</div> : <p className="muted-text">Adicione confrontos entre os times e escolha os goleiros de cada partida. Os mesmos goleiros podem ser escalados em confrontos diferentes.</p>}
+              {teams.length >= 2 && activeParticipants.filter((participant) => participant.profile?.position === "goalkeeper").length === 0 && <p className="muted-text">Ainda não há goleiros confirmados com essa posição no perfil.</p>}
+            </section>
+          )}
         </section>
       )}
 
-      <section className="platform-section">
+      <section className="platform-section" id="game-events">
         <div className="section-heading"><h2>Acontecimentos</h2><span className="muted-text">Atualizado ao registrar</span></div>
         {canRecordEvents && game.status === "live" && (
-          <form className="event-form" onSubmit={recordEvent}>
+          <>
+            {fixtures.length > 0 && <label className="fixture-picker">Confronto em andamento<select value={activeFixture?.id || ""} onChange={(event) => { setActiveFixtureId(event.target.value); setEventTeam(""); }}>
+              <option value="">Selecione um confronto</option>{fixtures.filter((fixture) => fixture.status === "live").map((fixture) => (
+                <option key={fixture.id} value={fixture.id}>{teams.find((team) => team.id === fixture.home_team_id)?.name} x {teams.find((team) => team.id === fixture.away_team_id)?.name}</option>
+              ))}
+            </select></label>}
+            {(fixtures.length === 0 || activeFixture) ? <form className="event-form" onSubmit={recordEvent}>
             <label>Evento<select value={eventType} onChange={(event) => setEventType(event.target.value as GameEvent["event_type"])}>
               <option value="goal">Gol</option><option value="own_goal">Gol contra</option><option value="great_save">Defesa difícil</option><option value="penalty_saved">Pênalti defendido</option><option value="yellow_card">Cartão amarelo</option><option value="red_card">Cartão vermelho</option>
             </select></label>
             {["goal", "own_goal", "great_save", "penalty_saved", "yellow_card", "red_card"].includes(eventType) && (
-              <label>Jogador<select required value={eventPlayer} onChange={(event) => { setEventPlayer(event.target.value); if (event.target.value === assistPlayer) setAssistPlayer(""); }}><option value="">Selecione</option>{activeParticipants.map((participant) => <option key={participant.user_id} value={participant.user_id}>{participant.profile?.name || participant.profile?.nickname || "Jogador"}</option>)}</select></label>
+              <div className="event-player-field">
+                <span>{eventType === "own_goal" ? "Toque no jogador que fez o gol contra" : "Toque no jogador envolvido"}</span>
+                <div className="event-player-picker" role="group" aria-label="Jogador envolvido">
+                  {activeParticipants.map((participant) => {
+                    const name = participant.profile?.name || participant.profile?.nickname || "Jogador";
+                    return <button type="button" className={eventPlayer === participant.user_id ? "selected" : ""} key={participant.user_id} aria-pressed={eventPlayer === participant.user_id} onClick={() => {
+                      setEventPlayer(participant.user_id);
+                      if (participant.user_id === assistPlayer) setAssistPlayer("");
+                    }}>{name}</button>;
+                  })}
+                </div>
+              </div>
             )}
             {eventType === "goal" && <label>Assistência (opcional)<select value={assistPlayer} onChange={(event) => setAssistPlayer(event.target.value)}><option value="">Sem assistência</option>{activeParticipants.filter((participant) => participant.user_id !== eventPlayer).map((participant) => <option key={participant.user_id} value={participant.user_id}>{participant.profile?.name || participant.profile?.nickname || "Jogador"}</option>)}</select></label>}
-            {["goal", "own_goal"].includes(eventType) && <label>Time que pontua<select required value={eventTeam} onChange={(event) => setEventTeam(event.target.value)}><option value="">Selecione</option>{teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label>}
+            {["goal", "own_goal"].includes(eventType) && <label>Time que pontua<select required value={eventTeam} onChange={(event) => setEventTeam(event.target.value)}><option value="">Selecione</option>{eventTeams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label>}
             <label>Minuto<input type="number" min="0" max="300" value={minute} onChange={(event) => setMinute(event.target.value)} placeholder="Opcional" /></label>
             <button className="primary-button" type="submit">Registrar evento</button>
-          </form>
+            </form> : <p className="muted-text">Inicie um confronto para registrar eventos daquela partida.</p>}
+          </>
         )}
         {events.length ? (
           <ol className="timeline">{[...events].reverse().map((event) => (
-            <li key={event.id}><span className="timeline-dot" /><div><strong>{eventLabels[event.event_type]}</strong><p>{event.player_id ? profileName.get(event.player_id) || "Participante" : "Partida"}{event.assisted_by ? ` · assistência: ${profileName.get(event.assisted_by) || "Participante"}` : ""}{event.minute !== null ? ` · ${event.minute}′` : ""} · Registrado por {profileName.get(event.created_by) || "organizador"}</p><time>{new Date(event.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></div></li>
+            <li key={event.id}><span className="timeline-dot" /><div><strong>{eventLabels[event.event_type]}</strong><p>{event.player_id ? profileName.get(event.player_id) || "Participante" : "Partida"}{event.team_id ? ` · ${teams.find((team) => team.id === event.team_id)?.name || "Time"}` : ""}{event.fixture_id ? ` · ${teams.find((team) => team.id === fixtures.find((fixture) => fixture.id === event.fixture_id)?.home_team_id)?.name || "Confronto"} x ${teams.find((team) => team.id === fixtures.find((fixture) => fixture.id === event.fixture_id)?.away_team_id)?.name || ""}` : ""}{event.assisted_by ? ` · assistência: ${profileName.get(event.assisted_by) || "Participante"}` : ""}{event.minute !== null ? ` · ${event.minute}′` : ""} · Registrado por {profileName.get(event.created_by) || "organizador"}</p><time>{new Date(event.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></div></li>
           ))}</ol>
         ) : <p className="muted-text">Os eventos registrados aparecerão nesta linha do tempo.</p>}
       </section>
@@ -866,6 +1004,7 @@ function ProfilePage() {
   const [stats, setStats] = useState<Awaited<ReturnType<typeof gameService.getPlayerStatistics>>>(null);
   const [name, setName] = useState("");
   const [nickname, setNickname] = useState("");
+  const [position, setPosition] = useState<PlayerPosition>("midfielder");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -879,6 +1018,7 @@ function ProfilePage() {
         setProfile(currentProfile);
         setName(currentProfile.name);
         setNickname(currentProfile.nickname || "");
+        setPosition(currentProfile.position || "midfielder");
       }).catch((cause: unknown) => setError(friendlyError(cause))),
       gameService.getPlayerStatistics(session.user.id)
         .then(setStats)
@@ -894,7 +1034,7 @@ function ProfilePage() {
     setError("");
     setSuccess("");
     try {
-      const updated = await authService.updateProfile(session.user.id, name, nickname || null);
+      const updated = await authService.updateProfile(session.user.id, name, nickname || null, position);
       setProfile(updated);
       setSuccess("Perfil atualizado.");
     } catch (cause) {
@@ -922,6 +1062,9 @@ function ProfilePage() {
         <div className="profile-avatar">{initials(profile?.name || "")}</div>
         <label>Nome<input required minLength={2} maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></label>
         <label>Apelido<input maxLength={40} value={nickname} onChange={(event) => setNickname(event.target.value)} /></label>
+        <label>Posição principal<select required value={position} onChange={(event) => setPosition(event.target.value as PlayerPosition)}>
+          {Object.entries(playerPositionLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select></label>
         <ActionMessage error={error} success={success} />
         <button className="primary-button full-button" disabled={busy}>{busy ? "Salvando..." : "Salvar perfil"}</button>
       </form>}

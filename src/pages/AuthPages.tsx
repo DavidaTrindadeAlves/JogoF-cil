@@ -5,6 +5,7 @@ import { isSupabaseConfigured } from "../lib/supabase";
 import { getSafeReturnPath } from "../lib/returnTo";
 import { authService } from "../services/authService";
 import { ThemeToggle } from "../theme/ThemeContext";
+import type { PlayerPosition } from "../types/database";
 
 type AuthMode = "login" | "register" | "recovery";
 
@@ -29,6 +30,7 @@ function BackendNotice() {
 
 export function AuthPage({ mode }: { mode: AuthMode }) {
   const [name, setName] = useState("");
+  const [position, setPosition] = useState<PlayerPosition | "">("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -46,7 +48,8 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
     setSuccess("");
     try {
       if (mode === "register") {
-        const { session } = await authService.signUp(name, email, password);
+        if (!position) throw new Error("Escolha sua posição principal.");
+        const { session } = await authService.signUp(name, email, password, position);
         if (session) navigate(returnTo, { replace: true });
         else setSuccess("Conta criada. Confirme seu e-mail para concluir o cadastro e entrar.");
       } else if (mode === "login") {
@@ -82,7 +85,16 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
         <BackendNotice />
         <form className="auth-form" onSubmit={submit}>
           {mode === "register" && (
-            <label>Nome<input required autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Seu nome" /></label>
+            <>
+              <label>Nome<input required autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Seu nome" /></label>
+              <label>Posição principal<select required value={position} onChange={(event) => setPosition(event.target.value as PlayerPosition | "")}>
+                <option value="">Escolha sua posição</option>
+                <option value="goalkeeper">Goleiro</option>
+                <option value="defender">Zagueiro</option>
+                <option value="midfielder">Meio-campista</option>
+                <option value="forward">Atacante</option>
+              </select></label>
+            </>
           )}
           <label>E-mail<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="voce@email.com" /></label>
           {mode !== "recovery" && (

@@ -1,6 +1,6 @@
 import type { Session, User } from "@supabase/supabase-js";
 import { requireSupabase } from "../lib/supabase";
-import type { Profile } from "../types/database";
+import type { PlayerPosition, Profile } from "../types/database";
 
 export const authService = {
   async getSession(): Promise<Session | null> {
@@ -15,12 +15,12 @@ export const authService = {
     return client.auth.onAuthStateChange((_event, session) => callback(session));
   },
 
-  async signUp(name: string, email: string, password: string): Promise<{ user: User; session: Session | null }> {
+  async signUp(name: string, email: string, password: string, position: PlayerPosition): Promise<{ user: User; session: Session | null }> {
     const client = requireSupabase();
     const { data, error } = await client.auth.signUp({
       email,
       password,
-      options: { data: { name: name.trim() } },
+      options: { data: { name: name.trim(), position } },
     });
     if (error) throw error;
     if (!data.user) throw new Error("O serviço de autenticação não retornou o usuário.");
@@ -62,10 +62,10 @@ export const authService = {
     return data;
   },
 
-  async updateProfile(userId: string, name: string, nickname: string | null) {
+  async updateProfile(userId: string, name: string, nickname: string | null, position: PlayerPosition) {
     const { data, error } = await requireSupabase()
       .from("profiles")
-      .update({ name: name.trim(), nickname: nickname?.trim() || null })
+      .update({ name: name.trim(), nickname: nickname?.trim() || null, position })
       .eq("id", userId)
       .select()
       .single();
