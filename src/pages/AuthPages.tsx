@@ -99,6 +99,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
           {mode === "register" && <span>Já tem conta? <Link to={`/login${searchParams.get("next") ? `?next=${encodeURIComponent(searchParams.get("next")!)}` : ""}`}>Entrar</Link></span>}
           {mode === "recovery" && <span>Lembrou a senha? <Link to="/login">Voltar ao login</Link></span>}
         </div>
+        {mode === "login" && <Link className="demo-link" to="/demo/match">Testar partida (simulação, sem salvar dados)</Link>}
         <p className="auth-privacy">Sua conta e os dados das peladas ficam protegidos por autenticação e políticas de acesso.</p>
       </section>
     </main>

@@ -8,6 +8,7 @@ const AuthPage = lazy(() => import("./pages/AuthPages").then((module) => ({ defa
 const PasswordUpdatePage = lazy(() => import("./pages/AuthPages").then((module) => ({ default: module.PasswordUpdatePage })));
 const GameDetailPage = lazy(() => import("./pages/Platform").then((module) => ({ default: module.GameDetailPage })));
 const InvitePage = lazy(() => import("./pages/Platform").then((module) => ({ default: module.InvitePage })));
+const MatchSimulationPage = lazy(() => import("./pages/MatchSimulationPage").then((module) => ({ default: module.MatchSimulationPage })));
 const PlatformLayout = lazy(() => import("./pages/Platform").then((module) => ({ default: module.PlatformLayout })));
 const PublicExplorePage = lazy(() => import("./pages/Platform").then((module) => ({ default: module.PublicExplorePage })));
 const PublicShell = lazy(() => import("./pages/Platform").then((module) => ({ default: module.PublicShell })));
@@ -49,6 +50,7 @@ export default function App() {
               <Route path="/explore" element={<PublicShell><PublicExplorePage /></PublicShell>} />
               <Route path="/games/:gameId" element={<PublicShell><GameDetailPage /></PublicShell>} />
               <Route path="/invite/:inviteCode" element={<InvitePage />} />
+              <Route path="/demo/match" element={<MatchSimulationPage />} />
               <Route path="/app/*" element={<ProtectedApp />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

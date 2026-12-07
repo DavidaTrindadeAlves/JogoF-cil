@@ -1,20 +1,23 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowLeft, CalendarDays, Check, ChevronRight, Clock3, Copy, MapPin, Plus, Search, Share2,
-  Shield, Users, X,
+  Shield, Star, Users, UsersRound, X,
 } from "lucide-react";
-import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { authService } from "../services/authService";
 import { gameService, type CreateGameInput, type MyGame, type ParticipantWithProfile } from "../services/gameService";
-import type { GameEvent, GameTeam, Participant, PickupGame, Profile } from "../types/database";
+import { groupService } from "../services/groupService";
+import type { GameEvent, GameGroup, GameTeam, GroupGameRating, Participant, PickupGame, Profile } from "../types/database";
 import { ThemeToggle } from "../theme/ThemeContext";
+import { GroupDetailPage, GroupsPage } from "./GroupPages";
 
 const navigation = [
   { to: "/app", label: "Início", icon: Shield, end: true },
   { to: "/explore", label: "Explorar", icon: Search },
   { to: "/app/my-games", label: "Minhas Peladas", icon: CalendarDays },
   { to: "/app/games/new", label: "Criar", icon: Plus },
+  { to: "/app/groups", label: "Grupos", icon: UsersRound },
   { to: "/app/profile", label: "Perfil", icon: Users },
 ];
 
@@ -129,6 +132,8 @@ export function PlatformLayout() {
             <Route path="my-games" element={<MyGamesPage />} />
             <Route path="games/new" element={<GameFormPage />} />
             <Route path="games/:gameId" element={<GameDetailPage />} />
+            <Route path="groups" element={<GroupsPage />} />
+            <Route path="groups/:groupId" element={<GroupDetailPage />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="*" element={<Navigate to="/app" replace />} />
           </Routes>
@@ -260,7 +265,9 @@ function MyGamesPage() {
 
 function GameFormPage({ game, onSaved }: { game?: PickupGame; onSaved?: (updated: PickupGame) => void } = {}) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { session } = useAuth();
+  const groupId = game?.group_id || searchParams.get("group") || null;
   const [name, setName] = useState(game?.name || "");
   const [date, setDate] = useState(game ? game.starts_at.slice(0, 10) : "");
   const [time, setTime] = useState(game ? game.starts_at.slice(11, 16) : "");
@@ -269,7 +276,7 @@ function GameFormPage({ game, onSaved }: { game?: PickupGame; onSaved?: (updated
   const [maxPlayers, setMaxPlayers] = useState(String(game?.max_players || 12));
   const [playersPerTeam, setPlayersPerTeam] = useState(String(game?.players_per_team || 6));
   const [visibility, setVisibility] = useState<PickupGame["visibility"]>(game?.visibility || "public");
-  const [joinPolicy, setJoinPolicy] = useState<PickupGame["join_policy"]>(game?.join_policy || "automatic");
+  const [joinPolicy, setJoinPolicy] = useState<PickupGame["join_policy"]>(game?.join_policy || (groupId ? "approval" : "automatic"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -293,6 +300,7 @@ function GameFormPage({ game, onSaved }: { game?: PickupGame; onSaved?: (updated
         players_per_team: Number(playersPerTeam),
         visibility,
         join_policy: joinPolicy,
+        group_id: groupId,
       };
       if (game) {
         const updated = await gameService.updateGame(game.id, input);
@@ -314,6 +322,7 @@ function GameFormPage({ game, onSaved }: { game?: PickupGame; onSaved?: (updated
     <div className="platform-page narrow-page">
       <div className="subpage-header"><button className="back-button" onClick={() => navigate(-1)}><ArrowLeft size={20} /></button><h1>{game ? "Editar pelada" : "Criar pelada"}</h1></div>
       <form className="platform-form" onSubmit={submit}>
+        {groupId && <div className="group-form-note"><UsersRound size={17} /> Esta pelada ficará vinculada ao grupo selecionado.</div>}
         <label>Nome da pelada<input required minLength={2} maxLength={90} value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex.: Futebol de quinta" /></label>
         <div className="form-grid">
           <label>Data<input required type="date" min={!game || game.status === "scheduled" ? dateInputToday() : undefined} value={date} onChange={(event) => setDate(event.target.value)} /></label>
@@ -346,6 +355,9 @@ export function GameDetailPage() {
   const [eventProfiles, setEventProfiles] = useState<Profile[]>([]);
   const [permissions, setPermissions] = useState({ canManage: false, canRecordEvents: false });
   const [events, setEvents] = useState<GameEvent[]>([]);
+  const [gameRatings, setGameRatings] = useState<GroupGameRating[]>([]);
+  const [myVotes, setMyVotes] = useState(new Map<string, number>());
+  const [canViewGroupRatings, setCanViewGroupRatings] = useState(false);
   const [teams, setTeams] = useState<GameTeam[]>([]);
   const [assignments, setAssignments] = useState<{ team_id: string; participant_id: string }[]>([]);
   const [loading, setLoading] = useState(true);
@@ -362,6 +374,8 @@ export function GameDetailPage() {
   const [teamName, setTeamName] = useState("");
   const [teamColor, setTeamColor] = useState("#2367df");
   const [inviteCopied, setInviteCopied] = useState(false);
+  const [ratingBusy, setRatingBusy] = useState("");
+  const [matchNow, setMatchNow] = useState(Date.now());
   const inviteCode = new URLSearchParams(window.location.search).get("invite") || undefined;
   const isOrganizer = Boolean(game && session && game.organizer_id === session.user.id);
   const canManage = isOrganizer || permissions.canManage;
@@ -384,6 +398,13 @@ export function GameDetailPage() {
         session ? gameService.listTeamAssignments(gameId) : Promise.resolve([]),
         session ? gameService.getPermissions(gameId) : Promise.resolve({ canManage: false, canRecordEvents: false }),
       ]);
+      const [loadedGameRatings, loadedVotes, memberships] = loadedGame.status === "finished" && loadedGame.group_id && session
+        ? await Promise.all([
+            groupService.listGameRatings(gameId),
+            groupService.listMyVotes(gameId, session.user.id),
+            groupService.listMyMemberships(session.user.id),
+          ])
+        : [[], [], []];
       const relatedProfiles = session
         ? await authService.listProfiles([
             ...loadedParticipants.map((participant) => participant.user_id),
@@ -394,6 +415,9 @@ export function GameDetailPage() {
       setPermissions(loadedPermissions);
       setEventProfiles(relatedProfiles);
       setEvents(loadedEvents);
+      setGameRatings(loadedGameRatings);
+      setMyVotes(new Map(loadedVotes.map((vote) => [vote.player_id, vote.stars])));
+      setCanViewGroupRatings(Boolean(loadedGame.group_id && memberships.some((member) => member.group_id === loadedGame.group_id && member.status === "active")));
       setTeams(loadedTeams);
       setAssignments(loadedAssignments);
     } catch (cause) {
@@ -412,6 +436,12 @@ export function GameDetailPage() {
     if (!session && game?.visibility !== "public") return;
     return gameService.subscribeToGameUpdates(gameId, () => { void refresh(); });
   }, [gameId, session, game?.visibility]);
+
+  useEffect(() => {
+    if (game?.status !== "live") return;
+    const timer = window.setInterval(() => setMatchNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [game?.status]);
 
   async function join() {
     if (!session) {
@@ -477,6 +507,62 @@ export function GameDetailPage() {
     }
   }
 
+  async function balanceTeams() {
+    if (!game) return;
+    setError("");
+    setSuccess("");
+    try {
+      let balancingTeams = teams;
+      if (balancingTeams.length === 0) {
+        const colors = ["#2367df", "#e95454"];
+        const teamCount = Math.max(2, Math.ceil(activeParticipants.length / game.players_per_team));
+        balancingTeams = await Promise.all(Array.from({ length: teamCount }, (_, index) =>
+          gameService.createTeam(game.id, `Time ${index + 1}`, colors[index % colors.length]),
+        ));
+      } else if (balancingTeams.length === 1) {
+        let teamNumber = 2;
+        while (balancingTeams.some((team) => team.name === `Time ${teamNumber}`)) teamNumber += 1;
+        const nextName = `Time ${teamNumber}`;
+        const secondTeam = await gameService.createTeam(game.id, nextName, "#e95454");
+        balancingTeams = [...balancingTeams, secondTeam];
+      }
+
+      const capacity = balancingTeams.length * game.players_per_team;
+      if (activeParticipants.length > capacity) {
+        throw new Error(`Há ${activeParticipants.length} jogadores confirmados para ${capacity} vagas. Adicione outro time ou aumente os jogadores por time.`);
+      }
+
+      const historicalRatings = game.group_id ? await groupService.listGroupRatings(game.group_id) : [];
+      const ratingByPlayer = new Map(historicalRatings.map((rating) => [rating.player_id, rating.rating]));
+      const knownRatings = historicalRatings.map((rating) => rating.rating);
+      const neutralRating = knownRatings.length ? knownRatings.reduce((sum, rating) => sum + rating, 0) / knownRatings.length : 50;
+      const players = [...activeParticipants].sort((a, b) =>
+        (ratingByPlayer.get(b.user_id) ?? neutralRating) - (ratingByPlayer.get(a.user_id) ?? neutralRating)
+        || a.user_id.localeCompare(b.user_id),
+      );
+      const totals = new Map(balancingTeams.map((team) => [team.id, { count: 0, rating: 0 }]));
+      for (const player of players) {
+        const availableTeams = balancingTeams
+          .filter((team) => (totals.get(team.id)?.count || 0) < game.players_per_team)
+          .sort((a, b) => {
+            const first = totals.get(a.id)!;
+            const second = totals.get(b.id)!;
+            return first.rating - second.rating || first.count - second.count;
+          });
+        const team = availableTeams[0];
+        if (!team) break;
+        await gameService.assignParticipant(team.id, player.id);
+        const total = totals.get(team.id)!;
+        total.count += 1;
+        total.rating += ratingByPlayer.get(player.user_id) ?? neutralRating;
+      }
+      await refresh();
+      setSuccess("Times distribuídos pelo rating anterior; você ainda pode ajustar manualmente.");
+    } catch (cause) {
+      setError(friendlyError(cause));
+    }
+  }
+
   async function assignPlayer(participantId: string, teamId: string) {
     try {
       if (teamId) await gameService.assignParticipant(teamId, participantId);
@@ -484,6 +570,56 @@ export function GameDetailPage() {
       await refresh();
     } catch (cause) {
       setError(friendlyError(cause));
+    }
+  }
+
+  async function recordMatchControl(eventType: "match_started" | "match_ended") {
+    if (!game || !session) return;
+    setError("");
+    setSuccess("");
+    try {
+      await gameService.recordEvent({
+        game_id: game.id,
+        team_id: null,
+        event_type: eventType,
+        player_id: null,
+        assisted_by: null,
+        minute: null,
+        notes: null,
+        created_by: session.user.id,
+      });
+      setSuccess(eventType === "match_started" ? "Partida iniciada. O cronômetro está valendo." : "Partida encerrada.");
+      await refresh();
+    } catch (cause) {
+      setError(friendlyError(cause));
+    }
+  }
+
+  async function toggleDailySignup() {
+    if (!game || !game.group_id) return;
+    setError("");
+    try {
+      await gameService.setDailySignupOpen(game.id, !game.daily_signup_open);
+      setGame({ ...game, daily_signup_open: !game.daily_signup_open });
+      setSuccess(game.daily_signup_open ? "As vagas para diaristas foram fechadas." : "As vagas restantes foram liberadas para diaristas.");
+    } catch (cause) {
+      setError(friendlyError(cause));
+    }
+  }
+
+  async function castRating(playerId: string, stars: number) {
+    if (!game?.group_id || !session) return;
+    setRatingBusy(playerId);
+    setError("");
+    setSuccess("");
+    try {
+      await groupService.castVote(game.group_id, game.id, session.user.id, playerId, stars);
+      await refresh();
+      setSuccess("Voto registrado. O rating fica visível apenas para o grupo.");
+    } catch (cause) {
+      setError(friendlyError(cause));
+    } finally {
+      setRatingBusy("");
     }
   }
 
@@ -529,10 +665,16 @@ export function GameDetailPage() {
     ...participants.map((participant) => [participant.user_id, participant.profile?.name || participant.profile?.nickname || "Jogador"] as const),
     ...eventProfiles.map((profile) => [profile.id, profile.name || profile.nickname || "Jogador"] as const),
   ]);
+  const activeParticipantIds = new Set(activeParticipants.map((participant) => participant.id));
   const eventLabels: Record<GameEvent["event_type"], string> = {
     goal: "Gol", own_goal: "Gol contra", great_save: "Defesa difícil", penalty_saved: "Pênalti defendido",
     yellow_card: "Cartão amarelo", red_card: "Cartão vermelho", match_started: "Início da partida", match_ended: "Fim da partida",
   };
+  const matchStartedAt = events.find((event) => event.event_type === "match_started")?.created_at;
+  const elapsedSeconds = matchStartedAt && game.status === "live"
+    ? Math.max(0, Math.floor((matchNow - new Date(matchStartedAt).getTime()) / 1000))
+    : 0;
+  const elapsedLabel = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(elapsedSeconds % 60).padStart(2, "0")}`;
 
   if (editing && canManage) return <GameFormPage game={game} onSaved={(updated) => { setGame(updated); setEditing(false); }} />;
 
@@ -546,10 +688,23 @@ export function GameDetailPage() {
         {game.description && <p>{game.description}</p>}
         <div className="detail-flags"><StatusBadge>{game.visibility === "public" ? "Pública" : "Privada"}</StatusBadge><StatusBadge>{session ? `${participants.filter((participant) => ["confirmed", "selected"].includes(participant.status)).length}/${game.max_players} jogadores` : `Até ${game.max_players} jogadores`}</StatusBadge></div>
         {game.visibility === "private" && canManage && <div className="invite-actions"><button className="secondary-button" onClick={copyInvite}><Copy size={17} />{inviteCopied ? "Link copiado" : "Copiar convite"}</button><a className="secondary-button" href={`https://wa.me/?text=${encodeURIComponent(`Convite para ${game.name}: ${window.location.origin}/invite/${game.invite_token}`)}`} target="_blank" rel="noreferrer"><Share2 size={17} />WhatsApp</a></div>}
+        {game.group_id && canManage && game.status === "scheduled" && (
+          <button className="secondary-button daily-signup-toggle" onClick={toggleDailySignup}>
+            {game.daily_signup_open ? "Fechar vagas para diaristas" : "Liberar vagas restantes para diaristas"}
+          </button>
+        )}
         {canManage && <div className="manager-actions"><button className="secondary-button" onClick={() => setEditing(true)}>Editar pelada</button>{game.status !== "canceled" && <button className="danger-button" onClick={cancelGame}>Cancelar pelada</button>}</div>}
         {canJoin && <button className="primary-button full-button" onClick={join}>{session ? "Participar desta pelada" : "Entrar para participar"}</button>}
         {myParticipation && <p className="membership-note">Sua inscrição: <strong>{myParticipation.status}</strong></p>}
       </section>
+
+      {(game.status === "scheduled" || game.status === "live") && (
+        <section className={`match-control-panel ${game.status === "live" ? "is-live" : ""}`}>
+          <div><p className="eyebrow">{game.status === "live" ? "PARTIDA EM ANDAMENTO" : "PRÉ-JOGO"}</p><strong>{game.status === "live" ? elapsedLabel : "Times e participantes"}</strong><span>{game.status === "live" ? "Tempo desde o apito inicial" : "Confirme os jogadores e organize os times antes de começar."}</span></div>
+          {canRecordEvents && game.status === "scheduled" && <button className="primary-button" onClick={() => recordMatchControl("match_started")}>Iniciar partida</button>}
+          {canRecordEvents && game.status === "live" && <button className="danger-button" onClick={() => recordMatchControl("match_ended")}>Encerrar partida</button>}
+        </section>
+      )}
 
       <section className="platform-section">
         <div className="section-heading"><h2>Placar</h2>{refreshing && <span className="muted-text">Atualizando...</span>}</div>
@@ -562,7 +717,7 @@ export function GameDetailPage() {
           <div className="player-list">{participants.map((participant) => (
             <div className="player-row" key={participant.id}>
               <div className="avatar">{initials(participant.profile?.name || participant.profile?.nickname || "Jogador")}</div>
-              <div className="player-info"><strong>{participant.profile?.name || participant.profile?.nickname || "Jogador"}</strong><span>{participant.status}</span></div>
+              <div className="player-info"><strong>{participant.profile?.name || participant.profile?.nickname || "Jogador"}</strong><span>{participant.status}{game.group_id ? ` · ${participant.attendance_type === "monthly" ? "Mensalista" : "Diarista"}` : ""}</span></div>
               {canManage && ["requested", "waitlisted"].includes(participant.status) && (
                 <div className="participant-actions">
                   <button disabled={busyParticipant === participant.id} aria-label="Aprovar solicitação" onClick={() => updateParticipant(participant.id, "confirmed")}><Check size={16} /></button>
@@ -579,26 +734,29 @@ export function GameDetailPage() {
 
       {canManage && (
         <section className="platform-section">
-          <div className="section-heading"><h2>Times</h2></div>
+          <div className="section-heading"><div><h2>Montar times</h2><p className="heading-description">Equilibre pelo rating anterior ou ajuste jogador por jogador.</p></div><button className="secondary-button balance-button" onClick={balanceTeams}>Equilibrar times</button></div>
           <form className="inline-form" onSubmit={addTeam}><input required value={teamName} onChange={(event) => setTeamName(event.target.value)} placeholder="Nome do time" /><input aria-label="Cor do time" type="color" value={teamColor} onChange={(event) => setTeamColor(event.target.value)} /><button className="primary-button" type="submit"><Plus size={17} />Adicionar time</button></form>
-          {teams.map((team) => <div className="team-row" key={team.id}><span className="team-dot" style={{ backgroundColor: team.color }} />{team.name}</div>)}
-          {teams.length > 0 && activeParticipants.map((participant) => (
-            <label className="assignment-row" key={participant.id}>
+          {teams.length > 0 && <div className="team-columns">{teams.map((team) => {
+            const assignedCount = assignments.filter((assignment) => assignment.team_id === team.id && activeParticipantIds.has(assignment.participant_id)).length;
+            return <div className="team-column" key={team.id}><div className="team-column-title"><span className="team-dot" style={{ backgroundColor: team.color }} /><strong>{team.name}</strong><span>{assignedCount}/{game.players_per_team}</span></div></div>;
+          })}</div>}
+          {teams.length > 0 && <div className="team-roster-list">{activeParticipants.map((participant) => (
+            <label className="team-roster-row" key={participant.id}>
               <span>{participant.profile?.name || participant.profile?.nickname || "Jogador"}</span>
-              <select aria-label={`Time de ${participant.profile?.name || "jogador"}`} value={assignments.find((assignment) => assignment.participant_id === participant.id)?.team_id || ""} onChange={(event) => assignPlayer(participant.id, event.target.value)}>
+              <span className="team-roster-select"><span>Time</span><select aria-label={`Time de ${participant.profile?.name || "jogador"}`} value={assignments.find((assignment) => assignment.participant_id === participant.id)?.team_id || ""} onChange={(event) => assignPlayer(participant.id, event.target.value)}>
                 <option value="">Sem time</option>{teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
-              </select>
+              </select></span>
             </label>
-          ))}
+          ))}</div>}
         </section>
       )}
 
       <section className="platform-section">
         <div className="section-heading"><h2>Acontecimentos</h2><span className="muted-text">Atualizado ao registrar</span></div>
-        {canRecordEvents && (
+        {canRecordEvents && game.status === "live" && (
           <form className="event-form" onSubmit={recordEvent}>
             <label>Evento<select value={eventType} onChange={(event) => setEventType(event.target.value as GameEvent["event_type"])}>
-              <option value="goal">Gol</option><option value="own_goal">Gol contra</option><option value="great_save">Defesa difícil</option><option value="penalty_saved">Pênalti defendido</option><option value="yellow_card">Cartão amarelo</option><option value="red_card">Cartão vermelho</option><option value="match_started">Início da partida</option><option value="match_ended">Encerramento da partida</option>
+              <option value="goal">Gol</option><option value="own_goal">Gol contra</option><option value="great_save">Defesa difícil</option><option value="penalty_saved">Pênalti defendido</option><option value="yellow_card">Cartão amarelo</option><option value="red_card">Cartão vermelho</option>
             </select></label>
             {["goal", "own_goal", "great_save", "penalty_saved", "yellow_card", "red_card"].includes(eventType) && (
               <label>Jogador<select required value={eventPlayer} onChange={(event) => { setEventPlayer(event.target.value); if (event.target.value === assistPlayer) setAssistPlayer(""); }}><option value="">Selecione</option>{activeParticipants.map((participant) => <option key={participant.user_id} value={participant.user_id}>{participant.profile?.name || participant.profile?.nickname || "Jogador"}</option>)}</select></label>
@@ -615,6 +773,29 @@ export function GameDetailPage() {
           ))}</ol>
         ) : <p className="muted-text">Os eventos registrados aparecerão nesta linha do tempo.</p>}
       </section>
+
+      {game.status === "finished" && game.group_id && session && myParticipation && ["confirmed", "selected"].includes(myParticipation.status) && (
+        <section className="platform-section">
+          <div className="section-heading"><div><h2>Avalie os jogadores</h2><p className="heading-description">Vote de 1 a 10 estrelas. A avaliação fica restrita ao grupo.</p></div></div>
+          <div className="rating-voting-list">{activeParticipants.filter((participant) => participant.user_id !== session.user.id).map((participant) => {
+            const selectedStars = myVotes.get(participant.user_id) || 0;
+            return <div className="rating-vote-row" key={participant.user_id}>
+              <strong>{participant.profile?.name || participant.profile?.nickname || "Jogador"}</strong>
+              <div className="star-picker" role="group" aria-label={`Nota de ${participant.profile?.name || "jogador"}`}>
+                {Array.from({ length: 10 }, (_, index) => {
+                  const stars = index + 1;
+                  return <button type="button" key={stars} className={stars <= selectedStars ? "selected" : ""} aria-label={`${stars} estrelas`} aria-pressed={selectedStars === stars} onClick={() => { void castRating(participant.user_id, stars); }} disabled={ratingBusy === participant.user_id}><Star size={16} fill={stars <= selectedStars ? "currentColor" : "none"} /></button>;
+                })}
+              </div>
+              <span>{selectedStars ? `${selectedStars}/10` : "Toque para votar"}</span>
+            </div>;
+          })}</div>
+          {canViewGroupRatings && gameRatings.length > 0 && <div className="rating-card-grid">{gameRatings.map((rating) => (
+            <div className="rating-card" key={rating.player_id}><span className="rating-card-label">RATING DO JOGO</span><strong>{rating.rating}</strong><span className="rating-card-name">{profileName.get(rating.player_id) || "Jogador"}</span></div>
+          ))}</div>}
+          {!activeParticipants.some((participant) => participant.user_id !== session.user.id) && <p className="muted-text">Não há outros participantes para avaliar.</p>}
+        </section>
+      )}
     </div>
   );
 }

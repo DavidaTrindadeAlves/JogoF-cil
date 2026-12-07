@@ -1,6 +1,3 @@
-create schema if not exists extensions;
-create extension if not exists pgcrypto with schema extensions;
-
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   name text not null,
@@ -10,8 +7,32 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.game_groups (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references public.profiles(id) on delete restrict,
+  name text not null check (char_length(trim(name)) between 2 and 90),
+  description text,
+  visibility text not null check (visibility in ('public', 'private')),
+  invite_token text not null unique default replace(gen_random_uuid()::text, '-', ''),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.group_members (
+  group_id uuid not null references public.game_groups(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  role text not null default 'member' check (role in ('owner', 'member')),
+  status text not null default 'pending' check (status in ('pending', 'active', 'rejected', 'left')),
+  payment_status text not null default 'pending' check (payment_status in ('paid', 'pending')),
+  paid_through date,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (group_id, user_id)
+);
+
 create table if not exists public.pickup_games (
   id uuid primary key default gen_random_uuid(),
+  group_id uuid references public.game_groups(id) on delete set null,
   organizer_id uuid not null references public.profiles(id) on delete restrict,
   name text not null check (char_length(trim(name)) between 2 and 90),
   starts_at timestamptz not null,
@@ -21,8 +42,9 @@ create table if not exists public.pickup_games (
   players_per_team integer not null check (players_per_team between 1 and 30),
   visibility text not null check (visibility in ('public', 'private')),
   join_policy text not null default 'automatic' check (join_policy in ('automatic', 'approval')),
+  daily_signup_open boolean not null default false,
   status text not null default 'scheduled' check (status in ('scheduled', 'live', 'finished', 'canceled')),
-  invite_token text not null unique default encode(extensions.gen_random_bytes(24), 'hex'),
+  invite_token text not null unique default replace(gen_random_uuid()::text, '-', ''),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -32,6 +54,7 @@ create table if not exists public.participants (
   game_id uuid not null references public.pickup_games(id) on delete cascade,
   user_id uuid not null references public.profiles(id) on delete cascade,
   status text not null check (status in ('requested', 'selected', 'confirmed', 'waitlisted', 'rejected', 'cancelled')),
+  attendance_type text not null default 'daily' check (attendance_type in ('monthly', 'daily')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (game_id, user_id)
@@ -76,11 +99,32 @@ create table if not exists public.game_events (
   check (assisted_by is null or assisted_by <> player_id)
 );
 
+create table if not exists public.game_player_ratings (
+  group_id uuid not null references public.game_groups(id) on delete cascade,
+  game_id uuid not null references public.pickup_games(id) on delete cascade,
+  voter_id uuid not null references public.profiles(id) on delete cascade,
+  player_id uuid not null references public.profiles(id) on delete cascade,
+  stars integer not null check (stars between 1 and 10),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (game_id, voter_id, player_id),
+  check (voter_id <> player_id)
+);
+
+alter table public.pickup_games add column if not exists group_id uuid references public.game_groups(id) on delete set null;
+alter table public.pickup_games add column if not exists daily_signup_open boolean not null default false;
+alter table public.participants add column if not exists attendance_type text not null default 'daily'
+  check (attendance_type in ('monthly', 'daily'));
+alter table public.game_groups alter column invite_token set default replace(gen_random_uuid()::text, '-', '');
+alter table public.pickup_games alter column invite_token set default replace(gen_random_uuid()::text, '-', '');
+
 create index if not exists pickup_games_public_schedule_idx
   on public.pickup_games (starts_at) where visibility = 'public' and status = 'scheduled';
+create index if not exists pickup_games_group_schedule_idx on public.pickup_games (group_id, starts_at);
 create index if not exists participants_user_status_idx on public.participants (user_id, status);
 create index if not exists participants_game_status_idx on public.participants (game_id, status);
 create index if not exists game_events_timeline_idx on public.game_events (game_id, created_at);
+create index if not exists group_members_user_status_idx on public.group_members (user_id, status);
 
 create or replace function public.set_updated_at()
 returns trigger
@@ -96,6 +140,15 @@ $$;
 drop trigger if exists profiles_set_updated_at on public.profiles;
 create trigger profiles_set_updated_at before update on public.profiles
 for each row execute function public.set_updated_at();
+drop trigger if exists game_groups_set_updated_at on public.game_groups;
+create trigger game_groups_set_updated_at before update on public.game_groups
+for each row execute function public.set_updated_at();
+drop trigger if exists group_members_set_updated_at on public.group_members;
+create trigger group_members_set_updated_at before update on public.group_members
+for each row execute function public.set_updated_at();
+drop trigger if exists game_player_ratings_set_updated_at on public.game_player_ratings;
+create trigger game_player_ratings_set_updated_at before update on public.game_player_ratings
+for each row execute function public.set_updated_at();
 drop trigger if exists pickup_games_set_updated_at on public.pickup_games;
 create trigger pickup_games_set_updated_at before update on public.pickup_games
 for each row execute function public.set_updated_at();
@@ -109,6 +162,14 @@ language plpgsql
 set search_path = public
 as $$
 begin
+  if new.group_id is not null and not public.can_manage_group(new.group_id) then
+    if tg_op <> 'UPDATE' then
+      raise exception 'Somente o dono do grupo pode associar peladas a ele.';
+    end if;
+    if new.group_id is distinct from old.group_id or not public.can_manage_game(old.id) then
+      raise exception 'Somente o dono do grupo pode associar peladas a ele.';
+    end if;
+  end if;
   if new.players_per_team > new.max_players then
     raise exception 'Jogadores por time não pode ser maior que o limite da pelada.';
   end if;
@@ -156,6 +217,62 @@ drop trigger if exists create_profile_after_signup on auth.users;
 create trigger create_profile_after_signup
 after insert on auth.users
 for each row execute function public.create_profile_for_new_user();
+
+create or replace function public.add_group_owner_membership()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.group_members (group_id, user_id, role, status, payment_status)
+  values (new.id, new.owner_id, 'owner', 'active', 'paid');
+  return new;
+end;
+$$;
+
+drop trigger if exists game_groups_add_owner on public.game_groups;
+create trigger game_groups_add_owner after insert on public.game_groups
+for each row execute function public.add_group_owner_membership();
+
+create or replace function public.can_manage_group(target_group_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.game_groups g
+    where g.id = target_group_id and g.owner_id = (select auth.uid())
+  );
+$$;
+
+create or replace function public.can_view_group(target_group_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.group_members m
+    where m.group_id = target_group_id
+      and m.user_id = (select auth.uid())
+      and m.status = 'active'
+  );
+$$;
+
+create or replace function public.get_private_group_by_invite(invite_code text)
+returns setof public.game_groups
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select * from public.game_groups g
+  where g.invite_token = invite_code and g.visibility = 'private';
+$$;
 
 create or replace function public.can_manage_game(target_game_id uuid)
 returns boolean
@@ -206,6 +323,10 @@ as $$
     )
     or exists (
       select 1 from public.pickup_games g
+      where g.id = target_game_id and g.group_id is not null and public.can_view_group(g.group_id)
+    )
+    or exists (
+      select 1 from public.pickup_games g
       where g.id = target_game_id and g.visibility = 'public' and g.status <> 'canceled'
     );
 $$;
@@ -236,6 +357,22 @@ as $$
       from public.game_staff target_staff
       join public.participants viewer on viewer.game_id = target_staff.game_id
       where target_staff.user_id = target_user_id and viewer.user_id = (select auth.uid())
+    )
+    or exists (
+      select 1
+      from public.group_members target_member
+      join public.group_members viewer_member on viewer_member.group_id = target_member.group_id
+      where target_member.user_id = target_user_id
+        and target_member.status = 'active'
+        and viewer_member.user_id = (select auth.uid())
+        and viewer_member.status = 'active'
+    )
+    or exists (
+      select 1
+      from public.group_members target_member
+      join public.game_groups g on g.id = target_member.group_id
+      where target_member.user_id = target_user_id
+        and g.owner_id = (select auth.uid())
     );
 $$;
 
@@ -249,6 +386,7 @@ declare
   target_game public.pickup_games%rowtype;
   occupied integer;
   next_status text;
+  monthly_member boolean := false;
 begin
   if auth.uid() is null then
     raise exception 'Faça login para participar desta pelada.';
@@ -258,7 +396,9 @@ begin
   if not found or target_game.status = 'canceled' then
     raise exception 'Pelada não encontrada ou cancelada.';
   end if;
-  if target_game.visibility = 'private' and target_game.invite_token is distinct from invite_code then
+  if target_game.visibility = 'private'
+    and target_game.invite_token is distinct from invite_code
+    and (target_game.group_id is null or not public.can_view_group(target_game.group_id)) then
     raise exception 'Convite inválido para esta pelada privada.';
   end if;
   if target_game.status <> 'scheduled' then
@@ -268,21 +408,39 @@ begin
     raise exception 'Você já está inscrito ou tem uma solicitação pendente.';
   end if;
 
+  if target_game.group_id is not null then
+    select exists (
+      select 1 from public.group_members m
+      where m.group_id = target_game.group_id
+        and m.user_id = auth.uid()
+        and m.status = 'active'
+        and m.payment_status = 'paid'
+        and (m.paid_through is null or m.paid_through >= current_date)
+    ) into monthly_member;
+
+    if not monthly_member and not target_game.daily_signup_open then
+      raise exception 'As vagas para diaristas ainda não foram liberadas pelo organizador.';
+    end if;
+  end if;
+
   select count(*) into occupied
   from public.participants
   where game_id = target_game_id and status in ('selected', 'confirmed');
 
   if occupied >= target_game.max_players then
     next_status := 'waitlisted';
+  elsif target_game.group_id is not null and not monthly_member then
+    next_status := 'requested';
   elsif target_game.join_policy = 'approval' then
     next_status := 'requested';
   else
     next_status := 'confirmed';
   end if;
 
-  insert into public.participants (game_id, user_id, status)
-  values (target_game_id, auth.uid(), next_status)
-  on conflict (game_id, user_id) do update set status = excluded.status, updated_at = now();
+  insert into public.participants (game_id, user_id, status, attendance_type)
+  values (target_game_id, auth.uid(), next_status, case when monthly_member then 'monthly' else 'daily' end)
+  on conflict (game_id, user_id) do update
+  set status = excluded.status, attendance_type = excluded.attendance_type, updated_at = now();
   return next_status;
 end;
 $$;
@@ -298,6 +456,97 @@ as $$
   where g.invite_token = invite_code
     and g.visibility = 'private'
     and g.status <> 'canceled';
+$$;
+
+create or replace function public.request_group_membership(target_group_id uuid, invite_code text default null)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  target_group public.game_groups%rowtype;
+  next_status text;
+  current_status text;
+begin
+  if auth.uid() is null then
+    raise exception 'Entre na sua conta para solicitar acesso ao grupo.';
+  end if;
+
+  select * into target_group from public.game_groups where id = target_group_id;
+  if not found then
+    raise exception 'Grupo não encontrado.';
+  end if;
+
+  if target_group.visibility = 'private' then
+    if target_group.invite_token is distinct from invite_code then
+      raise exception 'Este convite de grupo é inválido.';
+    end if;
+    next_status := 'active';
+  else
+    next_status := 'pending';
+  end if;
+
+  select status into current_status from public.group_members
+  where group_id = target_group_id and user_id = auth.uid();
+  if current_status = 'active' or (current_status = 'pending' and next_status = 'pending') then
+    return current_status;
+  end if;
+
+  insert into public.group_members (group_id, user_id, role, status, payment_status, paid_through)
+  values (target_group_id, auth.uid(), 'member', next_status, 'pending', null)
+  on conflict (group_id, user_id) do update
+  set role = 'member', status = excluded.status, payment_status = 'pending', paid_through = null, updated_at = now();
+  return next_status;
+end;
+$$;
+
+create or replace function public.review_group_membership(target_group_id uuid, target_user_id uuid, approve boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.can_manage_group(target_group_id) then
+    raise exception 'Somente o dono do grupo pode aprovar solicitações.';
+  end if;
+  update public.group_members
+  set status = case when approve then 'active' else 'rejected' end,
+      payment_status = case when approve then 'pending' else payment_status end
+  where group_id = target_group_id and user_id = target_user_id and status = 'pending';
+  if not found then
+    raise exception 'Solicitação não encontrada ou já analisada.';
+  end if;
+end;
+$$;
+
+create or replace function public.update_group_member_payment(
+  target_group_id uuid,
+  target_user_id uuid,
+  next_payment_status text,
+  next_paid_through date default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.can_manage_group(target_group_id) then
+    raise exception 'Somente o dono do grupo pode atualizar mensalidades.';
+  end if;
+  if next_payment_status not in ('paid', 'pending') then
+    raise exception 'Situação de pagamento inválida.';
+  end if;
+  update public.group_members
+  set payment_status = next_payment_status,
+      paid_through = case when next_payment_status = 'paid' then next_paid_through else null end
+  where group_id = target_group_id and user_id = target_user_id and status = 'active' and role <> 'owner';
+  if not found then
+    raise exception 'Mensalista ativo não encontrado.';
+  end if;
+end;
 $$;
 
 create or replace function public.manage_game_participant(target_participant_id uuid, next_status text)
@@ -325,6 +574,8 @@ begin
     if occupied >= target_game.max_players then
       raise exception 'Não há vagas disponíveis nesta pelada.';
     end if;
+  else
+    delete from public.team_players where participant_id = target_participant_id;
   end if;
   update public.participants set status = next_status where id = target_participant_id;
 end;
@@ -437,6 +688,24 @@ drop trigger if exists team_players_validate on public.team_players;
 create trigger team_players_validate before insert or update on public.team_players
 for each row execute function public.validate_team_player();
 
+create or replace function public.clear_invalid_team_assignment()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.status not in ('selected', 'confirmed') then
+    delete from public.team_players where participant_id = new.id;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists participants_clear_team_assignment on public.participants;
+create trigger participants_clear_team_assignment after update of status on public.participants
+for each row execute function public.clear_invalid_team_assignment();
+
 create or replace view public.game_scoreboard
 with (security_invoker = true)
 as
@@ -495,13 +764,78 @@ left join appearances a using (player_id)
 left join event_totals et using (player_id)
 left join assist_totals ast using (player_id);
 
+create or replace view public.group_game_player_ratings
+with (security_invoker = false)
+as
+select r.group_id, r.game_id, r.player_id,
+  count(*)::integer as vote_count,
+  round(avg(r.stars), 2) as average_stars,
+  round(1 + ((avg(r.stars) - 1) * 98 / 9))::integer as rating
+from public.game_player_ratings r
+where public.can_view_group(r.group_id)
+group by r.group_id, r.game_id, r.player_id;
+
+create or replace view public.group_player_ratings
+with (security_invoker = false)
+as
+select r.group_id, r.player_id,
+  count(*)::integer as vote_count,
+  round(avg(r.stars), 2) as average_stars,
+  round(1 + ((avg(r.stars) - 1) * 98 / 9))::integer as rating
+from public.game_player_ratings r
+where public.can_view_group(r.group_id)
+group by r.group_id, r.player_id;
+
 alter table public.profiles enable row level security;
+alter table public.game_groups enable row level security;
+alter table public.group_members enable row level security;
 alter table public.pickup_games enable row level security;
 alter table public.participants enable row level security;
 alter table public.game_staff enable row level security;
 alter table public.game_teams enable row level security;
 alter table public.team_players enable row level security;
 alter table public.game_events enable row level security;
+alter table public.game_player_ratings enable row level security;
+
+drop policy if exists "Public and member groups are readable" on public.game_groups;
+drop policy if exists "Authenticated users can create groups as owner" on public.game_groups;
+drop policy if exists "Group owners can update their groups" on public.game_groups;
+drop policy if exists "Group members and owners can read membership" on public.group_members;
+drop policy if exists "Profiles are visible to self and shared game participants" on public.profiles;
+drop policy if exists "Users can update their own profile" on public.profiles;
+drop policy if exists "Public games and accessible private games can be read" on public.pickup_games;
+drop policy if exists "Authenticated users can create games as themselves" on public.pickup_games;
+drop policy if exists "Game managers can update games" on public.pickup_games;
+drop policy if exists "Game participants are visible to game members" on public.participants;
+drop policy if exists "Game staff are visible to game members" on public.game_staff;
+drop policy if exists "Game managers can manage staff" on public.game_staff;
+drop policy if exists "Teams are visible to game members" on public.game_teams;
+drop policy if exists "Game managers can manage teams" on public.game_teams;
+drop policy if exists "Team assignments are visible to game members" on public.team_players;
+drop policy if exists "Game managers can manage team assignments" on public.team_players;
+drop policy if exists "Game events are visible to game members" on public.game_events;
+drop policy if exists "Game managers can record events" on public.game_events;
+drop policy if exists "Only group members can read group ratings" on public.game_player_ratings;
+drop policy if exists "Game participants can rate other participants after group games" on public.game_player_ratings;
+drop policy if exists "Voters can change their vote while group rating is available" on public.game_player_ratings;
+
+create policy "Public and member groups are readable"
+on public.game_groups for select to anon, authenticated
+using (visibility = 'public' or public.can_view_group(id));
+create policy "Authenticated users can create groups as owner"
+on public.game_groups for insert to authenticated
+with check (owner_id = (select auth.uid()));
+create policy "Group owners can update their groups"
+on public.game_groups for update to authenticated
+using (public.can_manage_group(id)) with check (public.can_manage_group(id));
+
+create policy "Group members and owners can read membership"
+on public.group_members for select to authenticated
+using (
+  public.can_manage_group(group_id)
+  or user_id = (select auth.uid())
+  or (status = 'active' and public.can_view_group(group_id))
+);
 
 create policy "Profiles are visible to self and shared game participants"
 on public.profiles for select to authenticated using (public.can_view_profile(id));
@@ -513,7 +847,7 @@ on public.pickup_games for select to anon, authenticated
 using ((visibility = 'public' and status <> 'canceled') or public.can_view_game(id));
 create policy "Authenticated users can create games as themselves"
 on public.pickup_games for insert to authenticated
-with check (organizer_id = (select auth.uid()));
+with check (organizer_id = (select auth.uid()) and (group_id is null or public.can_manage_group(group_id)));
 create policy "Game managers can update games"
 on public.pickup_games for update to authenticated
 using (public.can_manage_game(id)) with check (public.can_manage_game(id));
@@ -546,15 +880,75 @@ create policy "Game managers can record events"
 on public.game_events for insert to authenticated
 with check (created_by = (select auth.uid()) and public.can_record_game_event(game_id));
 
+create policy "Only group members can read group ratings"
+on public.game_player_ratings for select to authenticated
+using (voter_id = (select auth.uid()));
+create policy "Game participants can rate other participants after group games"
+on public.game_player_ratings for insert to authenticated
+with check (
+  voter_id = (select auth.uid())
+  and exists (
+    select 1 from public.pickup_games g
+    where g.id = game_player_ratings.game_id
+      and g.group_id = game_player_ratings.group_id
+      and g.status = 'finished'
+  )
+  and exists (
+    select 1 from public.participants p
+    where p.game_id = game_player_ratings.game_id
+      and p.user_id = game_player_ratings.voter_id
+      and p.status in ('selected', 'confirmed')
+  )
+  and exists (
+    select 1 from public.participants p
+    where p.game_id = game_player_ratings.game_id
+      and p.user_id = game_player_ratings.player_id
+      and p.status in ('selected', 'confirmed')
+  )
+);
+create policy "Voters can change their vote while group rating is available"
+on public.game_player_ratings for update to authenticated
+using (voter_id = (select auth.uid()))
+with check (
+  voter_id = (select auth.uid())
+  and exists (
+    select 1 from public.pickup_games g
+    where g.id = game_player_ratings.game_id
+      and g.group_id = game_player_ratings.group_id
+      and g.status = 'finished'
+  )
+  and exists (
+    select 1 from public.participants p
+    where p.game_id = game_player_ratings.game_id
+      and p.user_id = game_player_ratings.voter_id
+      and p.status in ('selected', 'confirmed')
+  )
+  and exists (
+    select 1 from public.participants p
+    where p.game_id = game_player_ratings.game_id
+      and p.user_id = game_player_ratings.player_id
+      and p.status in ('selected', 'confirmed')
+  )
+);
+
+grant execute on function public.get_private_group_by_invite(text) to anon, authenticated;
+grant execute on function public.request_group_membership(uuid, text) to authenticated;
+grant execute on function public.review_group_membership(uuid, uuid, boolean) to authenticated;
+grant execute on function public.update_group_member_payment(uuid, uuid, text, date) to authenticated;
 grant execute on function public.join_pickup_game(uuid, text) to authenticated;
 grant execute on function public.get_private_game_by_invite(text) to anon, authenticated;
 grant execute on function public.manage_game_participant(uuid, text) to authenticated;
 grant execute on function public.can_manage_game(uuid) to anon, authenticated;
 grant execute on function public.can_record_game_event(uuid) to anon, authenticated;
+grant execute on function public.can_manage_group(uuid) to anon, authenticated;
+grant execute on function public.can_view_group(uuid) to anon, authenticated;
 grant execute on function public.can_view_game(uuid) to anon, authenticated;
 grant execute on function public.can_view_profile(uuid) to authenticated;
 grant select on public.profiles to authenticated;
 grant update on public.profiles to authenticated;
+grant select on public.game_groups to anon, authenticated;
+grant insert, update on public.game_groups to authenticated;
+grant select on public.group_members to authenticated;
 grant select on public.pickup_games to anon, authenticated;
 grant insert, update on public.pickup_games to authenticated;
 grant select on public.participants to authenticated;
@@ -566,13 +960,15 @@ grant select, insert, update, delete on public.team_players to authenticated;
 grant select on public.game_events to anon, authenticated;
 grant insert on public.game_events to authenticated;
 grant select on public.game_scoreboard, public.player_statistics to authenticated;
+grant select, insert, update on public.game_player_ratings to authenticated;
+grant select on public.group_game_player_ratings, public.group_player_ratings to authenticated;
 
 do $$
 declare
   table_name text;
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    foreach table_name in array array['pickup_games', 'participants', 'game_events'] loop
+    foreach table_name in array array['pickup_games', 'participants', 'game_events', 'group_members', 'game_player_ratings'] loop
       if not exists (
         select 1 from pg_publication_tables
         where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = table_name
